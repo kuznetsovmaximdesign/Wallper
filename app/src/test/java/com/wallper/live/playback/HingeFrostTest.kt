@@ -124,4 +124,48 @@ class HingeFrostTest {
         glass.run(2_000)
         assertFalse(glass.animating)
     }
+
+    @Test
+    fun anOpenPhoneWakingUpIsNeverFrosted() {
+        // The inner panel lights up with no fresh angle; the sensor's first reading says flat.
+        val glass = frost(PanelKind.Inner)
+        glass.awaitReading()
+        glass.run(50)
+        glass.onHinge(180f, now)
+        var peak = 0f
+        repeat(60) { peak = maxOf(peak, glass.run(16)) }
+        assertEquals("no blur flash on wake (peak $peak)", 0f, peak, 0f)
+    }
+
+    @Test
+    fun unfoldingStartsFrostedWhereTheHingeIsAndClearsSmoothly() {
+        val glass = frost(PanelKind.Inner)
+        glass.awaitReading()
+        glass.onHinge(80f, now)
+        val first = glass.run(16)
+        assertEquals("frosted at once, not sweeping in", HingeFrost.frostAt(PanelKind.Inner, 80f), first, 0.01f)
+        // Opening at a steady hand speed: the glass only ever clears, with no jumps.
+        var previous = first
+        var biggestStep = 0f
+        for (angle in 82..180 step 2) {
+            glass.onHinge(angle.toFloat(), now)
+            val amount = glass.run(16)
+            assertTrue("never re-frosts while opening ($previous -> $amount at $angle°)", amount <= previous + 0.001f)
+            biggestStep = maxOf(biggestStep, previous - amount)
+            previous = amount
+        }
+        assertTrue("clears gradually (largest step per frame $biggestStep)", biggestStep < 0.08f)
+        assertEquals(0f, glass.run(2_000), 0f)
+    }
+
+    @Test
+    fun aSlowFrameDoesNotSlowTheGlassDown() {
+        val glass = frost(PanelKind.Inner)
+        glass.onHinge(60f, now)
+        glass.run(500)
+        glass.onHinge(180f, now)
+        now += 90_000_000L // one 90 ms frame while the system switches screens
+        val after = glass.update(now)
+        assertTrue("the spring kept up with real time ($after)", after < HingeFrost.frostAt(PanelKind.Inner, 100f))
+    }
 }

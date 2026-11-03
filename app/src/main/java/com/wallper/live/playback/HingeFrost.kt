@@ -36,6 +36,7 @@ class HingeFrost {
     @Volatile private var target = OPEN
     @Volatile private var lastEventNanos = Long.MIN_VALUE
     @Volatile private var snapTo: Float? = null
+    @Volatile private var snapNextReading = false
 
     private var angle = OPEN
     private var velocity = 0f
@@ -47,6 +48,10 @@ class HingeFrost {
 
     /** A hinge sensor reading. */
     fun onHinge(degrees: Float, nowNanos: Long) {
+        if (snapNextReading) {
+            snapNextReading = false
+            snapTo = degrees.coerceIn(0f, OPEN)
+        }
         target = degrees.coerceIn(0f, OPEN)
         lastEventNanos = nowNanos
     }
@@ -55,6 +60,15 @@ class HingeFrost {
     fun snap(degrees: Float, nowNanos: Long) {
         snapTo = degrees.coerceIn(0f, OPEN)
         onHinge(degrees, nowNanos)
+    }
+
+    /**
+     * The angle is unknown (no fresh reading): the next reading is where the hinge is,
+     * so the glass starts there instead of sweeping in from a stale angle (a blur flash
+     * when an open phone wakes, or frost that arrives late mid-unfold).
+     */
+    fun awaitReading() {
+        snapNextReading = true
     }
 
     /** Whether the hinge has been still long enough for the glass to clear. */
@@ -70,7 +84,7 @@ class HingeFrost {
      * steps and turns 0/90/180° stops into one continuous motion.
      */
     fun update(nowNanos: Long): Float {
-        val dt = if (lastUpdateNanos == 0L) 0f else ((nowNanos - lastUpdateNanos) / 1e9f).coerceIn(0f, 0.05f)
+        val dt = if (lastUpdateNanos == 0L) 0f else ((nowNanos - lastUpdateNanos) / 1e9f).coerceIn(0f, 0.1f)
         lastUpdateNanos = nowNanos
         val p = panel
         snapTo?.let {

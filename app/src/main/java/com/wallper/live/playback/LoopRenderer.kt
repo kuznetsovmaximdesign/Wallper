@@ -147,6 +147,12 @@ class LoopRenderer(private val requestRender: () -> Unit) : GLSurfaceView.Render
         requestRender()
     }
 
+    /** The hinge angle is not known yet: start the glass from the next reading. */
+    fun awaitHinge() {
+        hingeFrost.awaitReading()
+        requestRender()
+    }
+
     /** A hinge sensor reading (180 = flat/open, 0 = closed). */
     fun setHingeAngle(degrees: Float) {
         hingeFrost.onHinge(degrees, System.nanoTime())
@@ -256,15 +262,20 @@ class LoopRenderer(private val requestRender: () -> Unit) : GLSurfaceView.Render
         updateFrost(hasFrame[f])
         val fold = updateFold()
         if ((frost > 0f || fold > FOLD_EPSILON) && frostProgram != 0 && ensureFrostTarget()) {
-            // Pass 1: the sharp composite into a mip-mapped texture.
+            // Pass 1: the composite at half size into a mip-mapped texture (a quarter of the
+            // pixels to blur, so unfolding stays at full frame rate while the system is busy).
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, frostFbo[0])
             GLES30.glViewport(0, 0, frostWidth, frostHeight)
             drawVideo(f, b, scaleX, scaleY, fx, fy)
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, frostTex[0])
             GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
-            // Pass 2: sample a blurrier mip level the more frosted the glass is.
+            // Pass 2: the sharp picture, with the glass blended over it. A lightly frosted
+            // glass fades in and out instead of switching on and off: no jump to sharp.
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
             GLES30.glViewport(0, 0, width, height)
+            drawVideo(f, b, scaleX, scaleY, fx, fy)
+            GLES30.glEnable(GLES30.GL_BLEND)
+            GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
             GLES30.glUseProgram(frostProgram)
             GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, frostTex[0])
@@ -279,6 +290,7 @@ class LoopRenderer(private val requestRender: () -> Unit) : GLSurfaceView.Render
                 if (creaseVertical) 1f else 0f,
             )
             GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
+            GLES30.glDisable(GLES30.GL_BLEND)
             if (frost > 0f) requestRender()
         } else {
             drawVideo(f, b, scaleX, scaleY, fx, fy)
@@ -326,7 +338,9 @@ class LoopRenderer(private val requestRender: () -> Unit) : GLSurfaceView.Render
     }
 
     private fun ensureFrostTarget(): Boolean {
-        if (frostWidth == width && frostHeight == height && frostFbo[0] != 0) return true
+        val w = (width / 2).coerceAtLeast(1)
+        val h = (height / 2).coerceAtLeast(1)
+        if (frostWidth == w && frostHeight == h && frostFbo[0] != 0) return true
         if (frostFbo[0] != 0) {
             GLES30.glDeleteFramebuffers(1, frostFbo, 0)
             GLES30.glDeleteTextures(1, frostTex, 0)
@@ -334,7 +348,7 @@ class LoopRenderer(private val requestRender: () -> Unit) : GLSurfaceView.Render
         GLES30.glGenTextures(1, frostTex, 0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, frostTex[0])
         GLES30.glTexImage2D(
-            GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, width, height, 0,
+            GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, w, h, 0,
             GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null,
         )
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR_MIPMAP_LINEAR)
@@ -352,8 +366,8 @@ class LoopRenderer(private val requestRender: () -> Unit) : GLSurfaceView.Render
             Log.w(TAG, "frost framebuffer incomplete")
             return false
         }
-        frostWidth = width
-        frostHeight = height
+        frostWidth = w
+        frostHeight = h
         return true
     }
 
@@ -504,7 +518,8 @@ void main() {
     float amount = max(uAmount, fold);
     // Fractional mip level + a 12-tap Poisson disk rotated per pixel: a smooth, round
     // blur without the blockiness of plain mip sampling, continuous as amount changes.
-    float lod = amount * 5.5;
+    // The texture is half size, already one mip level down.
+    float lod = max(amount * 5.5 - 1.0, 0.0);
     float radius = exp2(lod) * 1.25;
     float angle = hash(gl_FragCoord.xy) * 6.2831853;
     mat2 spin = mat2(cos(angle), -sin(angle), sin(angle), cos(angle));
@@ -522,7 +537,8 @@ void main() {
     c *= 1.0 - 0.42 * fold;
     c += (hash(gl_FragCoord.xy) - 0.5) * 0.035 * amount;
     float d = hash(gl_FragCoord.yx + 7.7) + hash(gl_FragCoord.xy + 3.3) - 1.0;
-    fragColor = vec4(c + d / 255.0, 1.0);
+    // Over the sharp picture: light frost dissolves in and out rather than popping.
+    fragColor = vec4(c + d / 255.0, smoothstep(0.0, 0.18, amount));
 }
 """
     }

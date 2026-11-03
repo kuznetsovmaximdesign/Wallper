@@ -38,6 +38,10 @@ class VideoWallpaperService : WallpaperService() {
     private companion object {
         /** Shared by the cover and inner engines: where the hinge was last seen. */
         @Volatile var lastHingeAngle: Float? = null
+        @Volatile var lastHingeNanos = 0L
+
+        /** A reading this recent (the other panel was tracking while the hinge moved) is still true. */
+        const val HINGE_FRESH_NANOS = 1_000_000_000L
     }
 
     private inner class VideoEngine : Engine() {
@@ -59,6 +63,7 @@ class VideoWallpaperService : WallpaperService() {
             override fun onSensorChanged(event: SensorEvent) {
                 val angle = event.values[0]
                 lastHingeAngle = angle
+                lastHingeNanos = System.nanoTime()
                 // A reading between the stops proves a fine sensor. (Exactly 0° or 180° proves
                 // nothing: every sensor reports those when shut or flat.)
                 if (angle % 90f != 0f) renderer.hingeCoarse = false
@@ -166,10 +171,18 @@ class VideoWallpaperService : WallpaperService() {
             val sensor = sensors?.getDefaultSensor(Sensor.TYPE_HINGE_ANGLE) ?: return
             hingeRegistered = if (enabled) {
                 renderer.hingeCoarse = sensor.resolution >= 30f
-                // A panel that lights up mid-unfold starts from the last known angle
-                // (frosted), never from a sharp picture that then jumps. A silent sensor
-                // simply lets the glass clear once the hinge counts as still.
-                if (renderer.panel == PanelKind.Inner) renderer.snapHinge(lastHingeAngle ?: 60f)
+                // A panel that lights up mid-unfold starts where the hinge is: from the cover
+                // panel's reading if it was just tracking, else from the sensor's first
+                // reading (delivered on registration). A stale angle would sweep the glass
+                // in from the wrong place. A silent sensor simply leaves the picture sharp.
+                if (renderer.panel == PanelKind.Inner) {
+                    val last = lastHingeAngle
+                    if (last != null && System.nanoTime() - lastHingeNanos < HINGE_FRESH_NANOS) {
+                        renderer.snapHinge(last)
+                    } else {
+                        renderer.awaitHinge()
+                    }
+                }
                 sensors.registerListener(hingeListener, sensor, SensorManager.SENSOR_DELAY_GAME)
             } else {
                 sensors.unregisterListener(hingeListener)
