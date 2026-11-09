@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from avito_scout import config, db, parser, runner
 from avito_scout.collect import executors, save_listings
-from avito_scout.fetcher import Page, browser_env
+from avito_scout.fetcher import Browser, Page, browser_env
 from avito_scout.web import create_app
 
 HTML = (Path(__file__).parent / "fixtures" / "search.html").read_text()
@@ -75,6 +75,15 @@ def test_plan_never_scans_whole_category(conn):
     assert [q for _, q in runner.plan(conn, tid, "istra")] == ["Септик", "Септик"]
 
 
+def test_slow_down_doubles_and_caps(tmp_path):
+    b = Browser(tmp_path, delay=(6.0, 14.0))
+    b.slow_down()
+    assert b.delay == (12.0, 28.0)
+    for _ in range(5):
+        b.slow_down()
+    assert b.delay == (60.0, 120.0)
+
+
 def test_browser_env_drops_proxy(monkeypatch):
     monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:1081")
     monkeypatch.setenv("all_proxy", "socks5://x")
@@ -111,3 +120,80 @@ def test_password(tmp_path):
     assert c.get("/").status_code == 401
     assert c.get("/", auth=("max", "wrong")).status_code == 401
     assert c.get("/", auth=("max", "s3cret")).status_code == 200
+
+
+def test_cooldown_and_daily_budget(conn):
+    from datetime import datetime, timedelta
+
+    cfg = replace(config.Config(), cooldown_min=10, daily_pages=5)
+    tid = topic(conn)
+    assert runner.why_not_now(conn, cfg) is None
+    now = datetime(2026, 11, 9, 12, 0, 0)
+    conn.execute("INSERT INTO runs (topic_id, started_at, finished_at, status, pages) VALUES (?, ?, ?, 'done', 3)",
+                 (tid, "2026-11-09 11:55:00", "2026-11-09 11:56:00"))
+    assert "Пауза" in runner.why_not_now(conn, cfg, now)
+    assert runner.why_not_now(conn, cfg, now + timedelta(minutes=10)) is None
+    conn.execute("INSERT INTO runs (topic_id, started_at, finished_at, status, pages) VALUES (?, ?, ?, 'done', 2)",
+                 (tid, "2026-11-09 09:00:00", "2026-11-09 09:01:00"))
+    assert "Суточный лимит" in runner.why_not_now(conn, cfg, now + timedelta(minutes=10))
+
+
+def test_run_reports_progress_and_slows_down_on_439(conn):
+    tid = topic(conn)
+    seen = []
+
+    def fake_open(url):
+        seen.append(conn.execute("SELECT message FROM runs ORDER BY id DESC LIMIT 1").fetchone()["message"])
+        return Page(url, 439, HTML)
+
+    slowed = []
+    run_id = runner.run(conn, tid, fake_open, region="istra", pages_per_query=1, slow_down=lambda: slowed.append(1))
+    assert seen == ["запрос 1/1 «Септик», страница 1"]
+    assert slowed == [1]
+    r = conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
+    assert (r["status"], r["message"]) == ("done", "")
+
+
+def test_due_for_auto(conn):
+    from datetime import datetime
+
+    cfg = config.Config()
+    tid = topic(conn)
+    day = datetime(2026, 11, 9, 12, 0, 0)
+    assert runner.due_for_auto(conn, cfg, day) is None  # авто выключен
+    conn.execute("UPDATE topics SET auto_daily = 1 WHERE id = ?", (tid,))
+    assert runner.due_for_auto(conn, cfg, day) == tid  # ни разу не искали
+    assert runner.due_for_auto(conn, cfg, datetime(2026, 11, 9, 3, 0, 0)) is None  # ночью не ищем
+    conn.execute("INSERT INTO runs (topic_id, started_at, finished_at, status) VALUES (?, '2026-11-09 10:00:00', '2026-11-09 10:02:00', 'done')", (tid,))
+    assert runner.due_for_auto(conn, cfg, day) is None  # искали 2 часа назад
+    assert runner.due_for_auto(conn, cfg, datetime(2026, 11, 10, 12, 0, 0)) == tid
+
+
+def test_new_marks_and_sorting(conn):
+    tid = topic(conn)
+    items = parser.parse_search(HTML)
+    save_listings(conn, tid, None, items[:3])
+    conn.execute("UPDATE topic_sellers SET first_seen = '2026-11-01 10:00:00' WHERE topic_id = ?", (tid,))
+    save_listings(conn, tid, None, items[3:])
+    rows = executors(conn, tid, since="2026-11-05 00:00:00")
+    assert {r["key"] for r in rows if r["is_new"]} == {i.seller_key for i in items[3:]}
+    by_listings = executors(conn, tid, sort="listings")
+    assert by_listings[0]["key"] == "brands:bas500"
+    assert executors(conn, tid, sort="bogus")[0]["key"] == by_listings[0]["key"]  # неизвестная сортировка = по рейтингу
+
+
+def test_web_suggest_delete_and_blocker(tmp_path, monkeypatch):
+    from avito_scout import ai
+
+    c = client(tmp_path)
+    r = c.post("/topics", data={"name": "Септик", "description": "Установить септик"})
+    tid = int(str(r.url).rsplit("/", 1)[1])
+    monkeypatch.setattr(ai, "suggest_queries", lambda name, desc, existing: ["монтаж септика", "автономная канализация"])
+    r = c.post(f"/topics/{tid}/suggest")
+    assert "ИИ добавил запросов: 2" in r.text and "автономная канализация" in r.text
+    monkeypatch.setattr(ai, "suggest_queries", lambda *a: (_ for _ in ()).throw(RuntimeError("401 bad key")))
+    assert "ИИ не ответил: 401 bad key" in c.post(f"/topics/{tid}/suggest").text
+    r = c.post(f"/topics/{tid}/settings", data={"name": "Септик", "auto_daily": "1"})
+    assert 'name="auto_daily" value="1" checked' in r.text
+    r = c.post(f"/topics/{tid}/delete")
+    assert r.status_code == 200 and c.get(f"/topics/{tid}").status_code == 404

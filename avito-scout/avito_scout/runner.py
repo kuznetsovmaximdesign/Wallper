@@ -1,9 +1,16 @@
-"""Поиск по теме: все запросы × все ссылки поиска × N страниц."""
+"""Поиск по теме: все запросы × все ссылки поиска × N страниц.
+
+Бережём домашний IP: один браузер и один поиск за раз, пауза между поисками
+(cooldown), суточный лимит страниц, а после мягкой метки антибота (HTTP 439)
+паузы между страницами удваиваются.
+"""
 
 import logging
 import sqlite3
 import threading
+import time
 from collections.abc import Callable
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 from . import parser
@@ -35,21 +42,26 @@ def plan(conn: sqlite3.Connection, topic_id: int, region: str) -> list[tuple[str
 
 
 def run(conn: sqlite3.Connection, topic_id: int, open_page: Callable[[str], "Page"], *,
-        region: str, pages_per_query: int) -> int:
+        region: str, pages_per_query: int, slow_down: Callable[[], None] | None = None) -> int:
     """Выполняет поиск, пишет прогресс в runs; возвращает id запуска."""
     run_id = conn.execute("INSERT INTO runs (topic_id) VALUES (?)", (topic_id,)).lastrowid
     pages = listings = new = 0
     status, message = "done", ""
     try:
-        for base, query in plan(conn, topic_id, region):
+        steps = plan(conn, topic_id, region)
+        for i, (base, query) in enumerate(steps, 1):
             for n in range(1, pages_per_query + 1):
+                conn.execute("UPDATE runs SET message = ? WHERE id = ?",
+                             (f"запрос {i}/{len(steps)}" + (f" «{query}»" if query else "") + f", страница {n}", run_id))
                 page = open_page(page_url(base, query, n))
                 pages += 1
                 if parser.is_blocked(page.status, page.html):
                     status, message = "blocked", f"Авито ограничил доступ (HTTP {page.status}) на {page.url}"
                     return run_id
                 if page.status == 439:
-                    log.warning("Мягкая метка антибота (439) на %s", page.url)
+                    log.warning("Мягкая метка антибота (439) на %s — замедляемся", page.url)
+                    if slow_down:
+                        slow_down()
                 found = parser.parse_search(page.html)
                 listings += len(found)
                 new += save_listings(conn, topic_id, query, found)
@@ -69,17 +81,38 @@ def run(conn: sqlite3.Connection, topic_id: int, open_page: Callable[[str], "Pag
     return run_id
 
 
-def start_in_background(conn: sqlite3.Connection, topic_id: int, cfg) -> bool:
-    """Запускает поиск в отдельном потоке; False — если другой поиск ещё идёт."""
+def why_not_now(conn: sqlite3.Connection, cfg, now: datetime | None = None) -> str | None:
+    """Причина, по которой поиск сейчас запускать нельзя; None — можно."""
+    if _lock.locked():
+        return "Другой поиск ещё идёт."
+    now = now or datetime.utcnow()
+    last = conn.execute("SELECT max(finished_at) AS t FROM runs WHERE finished_at IS NOT NULL").fetchone()["t"]
+    if last:
+        passed = max(0.0, (now - datetime.fromisoformat(last)).total_seconds() / 60)
+        if passed < cfg.cooldown_min:
+            return f"Пауза между поисками: ещё {int(cfg.cooldown_min - passed) + 1} мин."
+    today = conn.execute("SELECT coalesce(sum(pages), 0) AS p FROM runs WHERE started_at >= ?",
+                         (now.strftime("%Y-%m-%d 00:00:00"),)).fetchone()["p"]
+    if today >= cfg.daily_pages:
+        return f"Суточный лимит страниц ({cfg.daily_pages}) исчерпан — завтра."
+    return None
+
+
+def start_in_background(conn: sqlite3.Connection, topic_id: int, cfg) -> str | None:
+    """Запускает поиск в отдельном потоке; возвращает причину отказа или None."""
+    reason = why_not_now(conn, cfg)
+    if reason:
+        return reason
     if not _lock.acquire(blocking=False):
-        return False
+        return "Другой поиск ещё идёт."
 
     def work() -> None:
         from .fetcher import Browser
 
         try:
             with Browser(cfg.browser_dir, headless=cfg.headless, delay=cfg.delay) as browser:
-                run(conn, topic_id, browser.open, region=cfg.region, pages_per_query=cfg.pages_per_query)
+                run(conn, topic_id, browser.open, region=cfg.region, pages_per_query=cfg.pages_per_query,
+                    slow_down=browser.slow_down)
         except Exception:  # noqa: BLE001
             log.exception("Браузер не запустился")
             conn.execute(
@@ -90,8 +123,44 @@ def start_in_background(conn: sqlite3.Connection, topic_id: int, cfg) -> bool:
             _lock.release()
 
     threading.Thread(target=work, daemon=True).start()
-    return True
+    return None
 
 
 def is_running() -> bool:
     return _lock.locked()
+
+
+def due_for_auto(conn: sqlite3.Connection, cfg, now: datetime | None = None) -> int | None:
+    """Тема с включённым «раз в сутки», которую пора искать (дольше всех без поиска), или None."""
+    now = now or datetime.utcnow()
+    if not (cfg.auto_hours[0] <= now.hour < cfg.auto_hours[1]):
+        return None
+    row = conn.execute(
+        """SELECT t.id, (SELECT max(started_at) FROM runs r WHERE r.topic_id = t.id) AS last
+           FROM topics t WHERE t.auto_daily = 1
+           ORDER BY last IS NOT NULL, last LIMIT 1"""
+    ).fetchone()
+    if row is None:
+        return None
+    if row["last"] and (now - datetime.fromisoformat(row["last"])).total_seconds() < 23 * 3600:
+        return None
+    return row["id"]
+
+
+def start_scheduler(conn: sqlite3.Connection, cfg, interval: float = 60.0) -> threading.Thread:
+    """Фоновый поток: раз в минуту запускает поиск по теме, которой пора."""
+
+    def loop() -> None:
+        while True:
+            time.sleep(interval)
+            try:
+                topic_id = due_for_auto(conn, cfg)
+                if topic_id is not None and why_not_now(conn, cfg) is None:
+                    log.info("Авто-поиск по теме %s", topic_id)
+                    start_in_background(conn, topic_id, cfg)
+            except Exception:  # noqa: BLE001
+                log.exception("Планировщик авто-поиска упал")
+
+    t = threading.Thread(target=loop, daemon=True, name="auto-search")
+    t.start()
+    return t

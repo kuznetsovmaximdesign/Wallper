@@ -40,3 +40,11 @@ table.sellers { width:100%; border-collapse:collapse; background:var(--card); bo
   .sellers td { border:0; padding:4px 12px; }
   .sellers td::before { content:attr(data-label); display:block; font-size:12px; color:var(--muted); }
 }
+.notice { padding:10px 14px; border-radius:8px; background:var(--card); border:1px solid var(--accent); }
+.inline { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin:12px 0; }
+.inline button { padding:6px 12px; font-size:14px; }
+label.check { display:flex; gap:8px; align-items:center; } label.check input { width:auto; margin:0; }
+.sort { font-size:13px; font-weight:400; margin-left:12px; } .sort a, .sort b { margin-right:10px; }
+.tag.new { background:var(--accent); color:#fff; }
+.note { margin-top:6px; } .note input { padding:6px 8px; font-size:13px; }
+.danger { margin:32px 0 8px; } button.link { background:none; color:var(--bad); padding:0; font-weight:400; text-decoration:underline; }

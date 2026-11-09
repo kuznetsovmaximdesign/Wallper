@@ -14,6 +14,12 @@ class Config:
     pages_per_query: int = int(os.environ.get("AVITO_SCOUT_PAGES", "2"))
     # Пауза между страницами, секунды: случайно в этом диапазоне.
     delay: tuple[float, float] = (6.0, 14.0)
+    # Не чаще одного поиска в N минут — бережём домашний IP от пометки антиботом.
+    cooldown_min: int = int(os.environ.get("AVITO_SCOUT_COOLDOWN_MIN", "10"))
+    # Не больше N страниц выдачи в сутки на всех темах.
+    daily_pages: int = int(os.environ.get("AVITO_SCOUT_DAILY_PAGES", "80"))
+    # Авто-поиск по темам с включённым «раз в сутки» — только в эти часы (по времени сервера).
+    auto_hours: tuple[int, int] = (10, 21)
 
     @property
     def db_path(self) -> Path:

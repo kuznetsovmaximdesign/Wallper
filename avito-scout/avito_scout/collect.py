@@ -52,11 +52,22 @@ def _merge_badges(conn: sqlite3.Connection, key: str, new: str | None) -> str | 
     return ", ".join(seen) or None
 
 
-def executors(conn: sqlite3.Connection, topic_id: int, *, all_statuses: bool = False) -> list[dict]:
+SORTS = {
+    "rating": "s.rating DESC, s.reviews DESC",
+    "reviews": "s.reviews DESC, s.rating DESC",
+    "listings": "(SELECT count(*) FROM topic_listings tl JOIN listings l ON l.item_id = tl.item_id "
+                "WHERE tl.topic_id = ts.topic_id AND l.seller_key = s.key) DESC, s.rating DESC",
+    "new": "ts.first_seen DESC",
+}
+
+
+def executors(conn: sqlite3.Connection, topic_id: int, *, all_statuses: bool = False,
+              sort: str = "rating", since: str | None = None) -> list[dict]:
     """Строки таблицы темы: одна учётка — одна строка, с её объявлениями.
 
     Критерии темы (рейтинг/отзывы) применяются здесь: учётка без рейтинга не проходит
-    порог рейтинга, без числа отзывов — порог отзывов.
+    порог рейтинга, без числа отзывов — порог отзывов. `since` — время начала последнего
+    поиска: учётки, появившиеся в теме после него, помечаются как новые.
     """
     topic = conn.execute("SELECT min_rating, min_reviews FROM topics WHERE id = ?", (topic_id,)).fetchone()
     where = ["ts.topic_id = ?"]
@@ -75,7 +86,7 @@ def executors(conn: sqlite3.Connection, topic_id: int, *, all_statuses: bool = F
                      WHERE t.seller_key = s.key AND t.topic_id != ts.topic_id) AS other_topics
             FROM topic_sellers ts JOIN sellers s ON s.key = ts.seller_key
             WHERE {' AND '.join(where)}
-            ORDER BY ts.status = 'favorite' DESC, s.rating DESC, s.reviews DESC""",
+            ORDER BY ts.status = 'favorite' DESC, {SORTS.get(sort, SORTS["rating"])}""",
         args,
     ).fetchall()
     result = []
@@ -86,5 +97,6 @@ def executors(conn: sqlite3.Connection, topic_id: int, *, all_statuses: bool = F
                WHERE tl.topic_id = ? AND l.seller_key = ? ORDER BY l.seen_at DESC""",
             (topic_id, r["key"]),
         ).fetchall()
-        result.append({**dict(r), "listings": [dict(i) for i in items]})
+        result.append({**dict(r), "listings": [dict(i) for i in items],
+                       "is_new": bool(since and r["first_seen"] >= since)})
     return result

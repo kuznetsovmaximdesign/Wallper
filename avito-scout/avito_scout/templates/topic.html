@@ -17,6 +17,8 @@
       <textarea name="queries" rows="4" placeholder="монтаж септика">{{ queries|join('\n') }}</textarea>
       <small class="muted">Пусто — поиск по названию темы (или по запросу внутри ссылки).</small>
     </label>
+    <label class="check"><input type="checkbox" name="auto_daily" value="1" {% if topic.auto_daily %}checked{% endif %}>
+      Искать автоматически раз в сутки — новые исполнители будут отмечены</label>
     <div class="row">
       <label>Рейтинг от <input name="min_rating" inputmode="decimal" value="{{ topic.min_rating if topic.min_rating is not none else '' }}" placeholder="4,7"></label>
       <label>Отзывов от <input name="min_reviews" inputmode="numeric" value="{{ topic.min_reviews if topic.min_reviews is not none else '' }}" placeholder="20"></label>
@@ -25,13 +27,23 @@
   </form>
 </details>
 
+{% if AI %}
+<form method="post" action="/topics/{{ topic.id }}/suggest" class="inline">
+  <button class="secondary">Подобрать запросы (ИИ)</button>
+  <small class="muted">ИИ добавит формулировки по описанию задачи; лишние можно удалить.</small>
+</form>
+{% endif %}
+
+{% if msg %}<p class="notice">{{ msg }}</p>{% endif %}
+
 <div class="actions">
   <form method="post" action="/topics/{{ topic.id }}/run">
-    <button {% if running %}disabled{% endif %}>{% if running %}Идёт поиск…{% else %}Искать{% endif %}</button>
+    <button {% if running or blocker %}disabled title="{{ blocker or '' }}"{% endif %}>{% if running %}Идёт поиск…{% else %}Искать{% endif %}</button>
   </form>
+  {% if blocker and not running %}<span class="muted">{{ blocker }}</span>{% endif %}
   <a class="button secondary" href="/topics/{{ topic.id }}/export.csv">Excel (CSV)</a>
-  {% if show_all %}<a href="/topics/{{ topic.id }}">Скрыть «не подходит»</a>
-  {% else %}<a href="/topics/{{ topic.id }}?all=1">Показать «не подходит»</a>{% endif %}
+  {% if show_all %}<a href="/topics/{{ topic.id }}?sort={{ sort }}">Скрыть «не подходит»</a>
+  {% else %}<a href="/topics/{{ topic.id }}?all=1&sort={{ sort }}">Показать «не подходит»</a>{% endif %}
 </div>
 
 {% if runs %}
@@ -39,12 +51,15 @@
   {% for r in runs %}
   <li class="run-{{ r.status }}">{{ r.started_at }} — {{ {'running':'идёт','done':'готово','blocked':'Авито ограничил доступ','error':'ошибка'}[r.status] }}:
     страниц {{ r.pages }}, объявлений {{ r.listings }}, новых исполнителей {{ r.new_sellers }}
-    {% if r.message %}<br><span class="err">{{ r.message }}</span>{% endif %}</li>
+    {% if r.message %}<br><span class="{% if r.status == 'running' %}muted{% else %}err{% endif %}">{{ r.message }}</span>{% endif %}</li>
   {% endfor %}
 </ul>
 {% endif %}
 
-<h2>Исполнители <span class="muted">{{ rows|length }}</span></h2>
+<h2>Исполнители <span class="muted">{{ rows|length }}</span>
+  <span class="sort">{% for code, label in SORTS.items() %}
+    {% if code == sort %}<b>{{ label }}</b>{% else %}<a href="/topics/{{ topic.id }}?sort={{ code }}{% if show_all %}&all=1{% endif %}">{{ label }}</a>{% endif %}
+  {% endfor %}</span></h2>
 {% if rows %}
 <table class="sellers">
   <thead><tr><th>Исполнитель</th><th>Рейтинг</th><th>Отзывов</th><th>Объявления</th><th>Статус</th></tr></thead>
@@ -52,6 +67,7 @@
   {% for r in rows %}
   <tr id="s-{{ r.key }}" class="st-{{ r.status }}">
     <td data-label="Исполнитель">{% if r.url %}<a href="{{ r.url }}" target="_blank" rel="noopener">{{ r.name or 'без имени' }}</a>{% else %}{{ r.name or 'без имени' }}{% endif %}
+      {% if r.is_new %}<span class="tag new">новый</span>{% endif %}
       {% if r.badges %}<br><small class="muted">{{ r.badges }}</small>{% endif %}
       {% if r.other_topics %}<span class="tag">есть в других темах</span>{% endif %}</td>
     <td data-label="Рейтинг">{{ ('%.1f' % r.rating).replace('.', ',') if r.rating is not none else '—' }}</td>
@@ -66,6 +82,10 @@
         {% for code, label in STATUSES.items() %}
         <button name="status" value="{{ code }}" class="chip {% if r.status == code %}on{% endif %}">{{ label }}</button>
         {% endfor %}
+      </form>
+      <form method="post" action="/topics/{{ topic.id }}/sellers/status" class="note">
+        <input type="hidden" name="key" value="{{ r.key }}"><input type="hidden" name="status" value="{{ r.status }}">
+        <input name="note" value="{{ r.note }}" placeholder="заметка — Enter сохранит">
       </form></td>
   </tr>
   {% endfor %}
@@ -74,4 +94,8 @@
 {% else %}
 <p class="muted">Пока никого. Заполните настройки и нажмите «Искать».</p>
 {% endif %}
+
+<form method="post" action="/topics/{{ topic.id }}/delete" class="danger" onsubmit="return confirm('Удалить тему «{{ topic.name }}» со всей таблицей?')">
+  <button class="link">Удалить тему</button>
+</form>
 {% endblock %}

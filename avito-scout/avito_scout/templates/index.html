@@ -5,7 +5,7 @@
 <ul class="topics">
   {% for t in topics %}
   <li><a href="/topics/{{ t.id }}"><strong>{{ t.name }}</strong></a>
-    <span class="muted">{{ t.sellers }} исполн.</span></li>
+    <span class="muted">{{ t.sellers }} исполн.{% if t.auto_daily %} · авто{% endif %}{% if t.last_run %} · поиск {{ t.last_run[5:16] }}{% endif %}</span></li>
   {% endfor %}
 </ul>
 {% else %}

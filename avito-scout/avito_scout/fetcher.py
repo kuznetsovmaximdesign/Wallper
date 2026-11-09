@@ -55,6 +55,11 @@ class Browser:
         if self._pw:
             self._pw.stop()
 
+    def slow_down(self) -> None:
+        """После мягкой метки антибота — паузы вдвое длиннее до конца поиска."""
+        lo, hi = self.delay
+        self.delay = (min(lo * 2, 60.0), min(hi * 2, 120.0))
+
     def _pause(self) -> None:
         wait = random.uniform(*self.delay) - (time.monotonic() - self._last)
         if wait > 0:
