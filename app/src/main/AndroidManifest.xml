@@ -49,6 +49,13 @@
                 android:resource="@xml/wallpaper" />
         </service>
 
+        <!-- The real wallpaper picture for the system wallpaper settings (Android 16+). Read-only. -->
+        <provider
+            android:name=".wallpaper.WallpaperThumbnailProvider"
+            android:authorities="${applicationId}.thumbnail"
+            android:exported="true"
+            tools:ignore="ExportedContentProvider" />
+
         <service
             android:name="androidx.work.impl.foreground.SystemForegroundService"
             android:foregroundServiceType="dataSync"

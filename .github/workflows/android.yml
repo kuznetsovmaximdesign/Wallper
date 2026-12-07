@@ -235,7 +235,7 @@ jobs:
             screen: "1840x2208"
         suite:
           - name: actions
-            classes: com.wallper.live.GalleryTest,com.wallper.live.ViewerTest
+            classes: com.wallper.live.GalleryTest,com.wallper.live.ViewerTest,com.wallper.live.ThumbnailProviderTest
           - name: states
             classes: com.wallper.live.StatesTest
     name: ui-tests (${{ matrix.device.name }}, ${{ matrix.suite.name }})

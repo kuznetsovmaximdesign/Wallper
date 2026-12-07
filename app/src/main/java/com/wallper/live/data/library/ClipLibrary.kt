@@ -2,6 +2,7 @@ package com.wallper.live.data.library
 
 import com.wallper.live.core.Clip
 import java.io.File
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,8 +26,19 @@ class ClipLibrary(
     private val _clips = MutableStateFlow<List<Clip>>(emptyList())
     val clips: StateFlow<List<Clip>> = _clips.asStateFlow()
 
+    private val ready = CompletableDeferred<Unit>()
+
     init {
-        scope.launch { mutex.withLock { _clips.value = read() } }
+        scope.launch {
+            mutex.withLock { _clips.value = read() }
+            ready.complete(Unit)
+        }
+    }
+
+    /** The clips, once the index has been read from disk (right after a cold start it has not). */
+    suspend fun loaded(): List<Clip> {
+        ready.await()
+        return _clips.value
     }
 
     fun fileOf(clip: Clip): File = File(directory, clip.fileName)

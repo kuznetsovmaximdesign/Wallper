@@ -1,6 +1,7 @@
 package com.wallper.live.wallpaper
 
 import android.app.WallpaperColors
+import android.app.wallpaper.WallpaperDescription
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -17,8 +18,10 @@ import android.os.Looper
 import android.service.wallpaper.WallpaperService
 import android.view.Surface
 import android.view.SurfaceHolder
+import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import com.wallper.live.WallperApplication
+import com.wallper.live.core.Clip
 import com.wallper.live.core.Foldables
 import com.wallper.live.core.PanelKind
 import com.wallper.live.core.WallpaperRole
@@ -59,6 +62,9 @@ class VideoWallpaperService : WallpaperService() {
         private val role = MutableStateFlow(WallpaperRole.Home)
 
         @Volatile private var coverFile: File? = null
+
+        /** The clip each screen plays, for [onApplyWallpaper]. */
+        @Volatile private var clips: Map<WallpaperRole, Clip?> = emptyMap()
 
         private val foldable = Foldables.isFoldable(this@VideoWallpaperService)
         private val sensors = getSystemService(SensorManager::class.java)
@@ -124,7 +130,16 @@ class VideoWallpaperService : WallpaperService() {
                 }.map { it?.path }.distinctUntilChanged().collect { path ->
                     coverFile = path?.let(::File)
                     notifyColorsChanged()
+                    // The system settings may be showing this screen's picture: it changed.
+                    runCatching {
+                        contentResolver.notifyChange(WallpaperThumbnails.uri(this@VideoWallpaperService, role.value), null)
+                    }
                 }
+            }
+            scope.launch {
+                combine(container.settings.settings, container.library.clips) { s, all ->
+                    WallpaperRole.entries.associateWith { on -> all.firstOrNull { it.id == s.clipIdFor(on) } }
+                }.collect { clips = it }
             }
         }
 
@@ -227,6 +242,26 @@ class VideoWallpaperService : WallpaperService() {
             yPixelOffset: Int,
         ) {
             renderer.setParallax(xOffset - 0.5f)
+        }
+
+        /**
+         * Android 16+: what the system wallpaper settings show for this wallpaper. Without it
+         * they show the static thumbnail (the app icon); with it, the cover of the clip itself.
+         */
+        @RequiresApi(Build.VERSION_CODES.BAKLAVA)
+        override fun onApplyWallpaper(which: Int): WallpaperDescription {
+            val on = WallpaperRoles.fromFlags(which)
+            val clip = clips[on]
+            return WallpaperDescription.Builder()
+                .setComponent(LiveWallpaper.component(this@VideoWallpaperService))
+                .setThumbnail(WallpaperThumbnails.uri(this@VideoWallpaperService, on))
+                .apply {
+                    if (clip != null) {
+                        setId(clip.id)
+                        setTitle(clip.title)
+                    }
+                }
+                .build()
         }
 
         /** Lets Material You theme the system UI from the actual video frame. */
