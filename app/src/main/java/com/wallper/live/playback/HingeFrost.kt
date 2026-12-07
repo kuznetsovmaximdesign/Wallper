@@ -71,6 +71,14 @@ class HingeFrost {
         snapNextReading = true
     }
 
+    /** Sharp at once, as if the hinge had long been still (the panel is going away). */
+    fun rest() {
+        snapNextReading = false
+        lastEventNanos = Long.MIN_VALUE
+        target = restAngle(panel)
+        snapTo = restAngle(panel)
+    }
+
     /** Whether the hinge has been still long enough for the glass to clear. */
     fun settled(nowNanos: Long): Boolean {
         val last = lastEventNanos

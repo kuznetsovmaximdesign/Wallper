@@ -12,6 +12,8 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.opengl.GLSurfaceView
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.service.wallpaper.WallpaperService
 import android.view.Surface
 import android.view.SurfaceHolder
@@ -42,6 +44,9 @@ class VideoWallpaperService : WallpaperService() {
 
         /** A reading this recent (the other panel was tracking while the hinge moved) is still true. */
         const val HINGE_FRESH_NANOS = 1_000_000_000L
+
+        /** Time for one more (sharp) frame before drawing stops. */
+        const val SETTLE_BEFORE_PAUSE_MS = 150L
     }
 
     private inner class VideoEngine : Engine() {
@@ -72,6 +77,11 @@ class VideoWallpaperService : WallpaperService() {
 
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
         }
+
+        private val main = Handler(Looper.getMainLooper())
+
+        /** Stops drawing once the sharp last frame is on screen (see [onVisibilityChanged]). */
+        private val pauseDrawing = Runnable { glView?.onPause() }
 
         private val unlockReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
@@ -147,15 +157,21 @@ class VideoWallpaperService : WallpaperService() {
                 // The inner panel follows the hinge as it opens. The cover panel lights up
                 // when the phone is all but shut, after the hinge has stopped: it shows the
                 // glass clearing, like a regular phone waking up.
-                if (renderer.panel != PanelKind.Inner) renderer.reveal()
+                // Previews (wallpaper pickers) show the picture as it is, without the glass.
+                if (renderer.panel != PanelKind.Inner && !isPreview) renderer.reveal()
                 setHingeTracking(true)
+                main.removeCallbacks(pauseDrawing)
                 glView?.onResume()
                 refreshRole()
                 container.playbackHub.show(renderer.target, role.value)
             } else {
                 container.playbackHub.hide(renderer.target)
                 setHingeTracking(false)
-                glView?.onPause()
+                // The system may keep showing the last frame while the engine is hidden
+                // (Samsung's lock screen editor shows it frozen): make it a sharp one, then stop.
+                renderer.settle()
+                main.removeCallbacks(pauseDrawing)
+                main.postDelayed(pauseDrawing, SETTLE_BEFORE_PAUSE_MS)
             }
         }
 
@@ -226,6 +242,7 @@ class VideoWallpaperService : WallpaperService() {
         }
 
         override fun onDestroy() {
+            main.removeCallbacks(pauseDrawing)
             runCatching { unregisterReceiver(unlockReceiver) }
             setHingeTracking(false)
             scope.cancel()

@@ -80,6 +80,7 @@ class LoopRenderer(private val requestRender: () -> Unit) : GLSurfaceView.Render
         }
 
     @Volatile private var revealRequested = false
+    @Volatile private var settleRequested = false
     private var revealStartNanos = 0L
     private var frost = 0f
 
@@ -144,6 +145,18 @@ class LoopRenderer(private val requestRender: () -> Unit) : GLSurfaceView.Render
     /** Jumps straight to [degrees] (e.g. when a panel lights up mid-unfold). */
     fun snapHinge(degrees: Float) {
         hingeFrost.snap(degrees, System.nanoTime())
+        requestRender()
+    }
+
+    /**
+     * The next frame is drawn sharp, with no glass. Used before the surface stops being
+     * drawn: the system can keep showing its last frame (Samsung's lock screen editor,
+     * the recents and wallpaper pickers), and a frosted one would stay frosted there.
+     */
+    fun settle() {
+        revealRequested = false
+        settleRequested = true
+        hingeFrost.rest()
         requestRender()
     }
 
@@ -323,6 +336,10 @@ class LoopRenderer(private val requestRender: () -> Unit) : GLSurfaceView.Render
 
     /** Advances the reveal animation; it starts once a video frame is on screen. */
     private fun updateFrost(hasPicture: Boolean) {
+        if (settleRequested) {
+            settleRequested = false
+            frost = 0f
+        }
         if (revealRequested) {
             revealRequested = false
             frost = 1f
@@ -520,7 +537,7 @@ void main() {
     // blur without the blockiness of plain mip sampling, continuous as amount changes.
     // The texture is half size, already one mip level down.
     float lod = max(amount * 5.5 - 1.0, 0.0);
-    float radius = exp2(lod) * 1.25;
+    float radius = exp2(lod) * 2.5; // over two texels of that mip level: no blocky steps
     float angle = hash(gl_FragCoord.xy) * 6.2831853;
     mat2 spin = mat2(cos(angle), -sin(angle), sin(angle), cos(angle));
     vec3 c = textureLod(uFrostTex, uv, lod).rgb;
