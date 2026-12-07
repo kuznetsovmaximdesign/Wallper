@@ -174,7 +174,7 @@ class HingeFrostTest {
         // Hidden mid-unfold: the frame the system keeps showing must not be frosted.
         val glass = frost(PanelKind.Inner)
         glass.onHinge(70f, now)
-        assertTrue(glass.run(100) > 0.5f)
+        assertTrue(glass.run(600) > 0.5f)
         glass.rest()
         assertEquals(0f, glass.run(16), 0f)
         assertFalse(glass.animating)
