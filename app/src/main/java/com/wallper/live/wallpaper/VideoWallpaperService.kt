@@ -253,7 +253,6 @@ class VideoWallpaperService : WallpaperService() {
             val on = WallpaperRoles.fromFlags(which)
             val clip = clips[on]
             return WallpaperDescription.Builder()
-                .setComponent(LiveWallpaper.component(this@VideoWallpaperService))
                 .setThumbnail(WallpaperThumbnails.uri(this@VideoWallpaperService, on))
                 .apply {
                     if (clip != null) {
