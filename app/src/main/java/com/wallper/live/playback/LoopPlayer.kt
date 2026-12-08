@@ -61,10 +61,11 @@ interface LoopPlayer {
 class LoopPlayerFactory(
     private val context: Context,
     private val mediaSourceFactory: MediaSource.Factory,
-    private val remote: RemoteFiles,
+    /** Only streamed high-frame-rate masters need it; the wallpaper's local clips never do. */
+    private val remote: Lazy<RemoteFiles>,
 ) {
     fun create(spec: LoopSpec): LoopPlayer =
-        if (spec.highFrameRate) CodecLoopPlayer(context, remote, spec) else ExoLoopPlayer(context, mediaSourceFactory, spec)
+        if (spec.highFrameRate) CodecLoopPlayer(context, remote.value, spec) else ExoLoopPlayer(context, mediaSourceFactory, spec)
 }
 
 /**
@@ -81,6 +82,24 @@ private fun fastStartLoadControl(): DefaultLoadControl = DefaultLoadControl.Buil
         )
         .build()
 
+/**
+ * Local clips (the wallpaper itself) are read from flash as needed: seconds of buffered 4K
+ * would only sit on the Java heap, twice over in seamless mode.
+ */
+@OptIn(UnstableApi::class)
+private fun localLoadControl(): DefaultLoadControl = DefaultLoadControl.Builder()
+        .setBufferDurationsMs(
+            /* minBufferMs = */ 1_500,
+            /* maxBufferMs = */ 3_000,
+            /* bufferForPlaybackMs = */ 250,
+            /* bufferForPlaybackAfterRebufferMs = */ 500,
+        )
+        .setTargetBufferBytes(LOCAL_BUFFER_BYTES)
+        .setPrioritizeTimeOverSizeThresholds(false)
+        .build()
+
+private const val LOCAL_BUFFER_BYTES = 24 shl 20
+
 /** [LoopPlayer] backed by ExoPlayer, for regular-frame-rate sources. */
 @OptIn(UnstableApi::class)
 private class ExoLoopPlayer(
@@ -92,7 +111,7 @@ private class ExoLoopPlayer(
     private val player: ExoPlayer = ExoPlayer.Builder(context)
         .setRenderersFactory(DefaultRenderersFactory(context).setEnableDecoderFallback(true))
         .setMediaSourceFactory(mediaSourceFactory)
-        .setLoadControl(fastStartLoadControl())
+        .setLoadControl(if (spec.uri.scheme == "file") localLoadControl() else fastStartLoadControl())
         .build()
 
     override var listener: LoopPlayer.Listener? = null

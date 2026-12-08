@@ -28,7 +28,9 @@ import com.wallper.live.core.WallpaperRole
 import com.wallper.live.core.WallpaperRoles
 import com.wallper.live.playback.LoopRenderer
 import java.io.File
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
@@ -62,6 +64,7 @@ class VideoWallpaperService : WallpaperService() {
         private val role = MutableStateFlow(WallpaperRole.Home)
 
         @Volatile private var coverFile: File? = null
+        @Volatile private var colors: WallpaperColors? = null
 
         /** The clip each screen plays, for [onApplyWallpaper]. */
         @Volatile private var clips: Map<WallpaperRole, Clip?> = emptyMap()
@@ -129,6 +132,8 @@ class VideoWallpaperService : WallpaperService() {
                     clips.firstOrNull { it.id == s.clipIdFor(on) }?.let(container.library::coverOf)
                 }.map { it?.path }.distinctUntilChanged().collect { path ->
                     coverFile = path?.let(::File)
+                    // Decoded and quantised off the main thread; the system asks for it there.
+                    colors = withContext(Dispatchers.IO) { computeColors(coverFile) }
                     notifyColorsChanged()
                     // The system settings may be showing this screen's picture: it changed.
                     runCatching {
@@ -264,12 +269,14 @@ class VideoWallpaperService : WallpaperService() {
         }
 
         /** Lets Material You theme the system UI from the actual video frame. */
-        override fun onComputeColors(): WallpaperColors? {
-            val file = coverFile?.takeIf { it.exists() } ?: return null
+        override fun onComputeColors(): WallpaperColors? = colors
+
+        private fun computeColors(cover: File?): WallpaperColors? {
+            val file = cover?.takeIf { it.exists() } ?: return null
             val options = BitmapFactory.Options().apply { inSampleSize = 4 }
-            val bitmap = BitmapFactory.decodeFile(file.path, options) ?: return null
+            val bitmap = runCatching { BitmapFactory.decodeFile(file.path, options) }.getOrNull() ?: return null
             return try {
-                WallpaperColors.fromBitmap(bitmap)
+                runCatching { WallpaperColors.fromBitmap(bitmap) }.getOrNull()
             } finally {
                 bitmap.recycle()
             }

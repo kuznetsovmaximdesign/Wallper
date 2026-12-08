@@ -36,20 +36,26 @@ class CoverRepository(
         val deferred = CompletableDeferred<File?>()
         val existing = inFlight.putIfAbsent(footage.id, deferred)
         if (existing != null) return existing.await()
-        val result = permits.withPermit {
-            // The 4K master gives the sharpest frame; the 1080p stream is the fallback.
-            listOfNotNull(footage.masterUrl, footage.previewUrl).distinct().firstNotNullOfOrNull { url ->
-                runCatching { render(footage, url) }
-                    .onFailure {
-                        if (it is CancellationException) throw it
-                        Log.w(TAG, "cover of ${footage.id} failed", it)
-                    }
-                    .getOrNull()
+        // A card scrolled away cancels its request: the next one for this cover must not
+        // wait forever on it.
+        try {
+            val result = permits.withPermit {
+                // The 4K master gives the sharpest frame; the 1080p stream is the fallback.
+                listOfNotNull(footage.masterUrl, footage.previewUrl).distinct().firstNotNullOfOrNull { url ->
+                    runCatching { render(footage, url) }
+                        .onFailure {
+                            if (it is CancellationException) throw it
+                            Log.w(TAG, "cover of ${footage.id} failed", it)
+                        }
+                        .getOrNull()
+                }
             }
+            deferred.complete(result)
+            return result
+        } finally {
+            if (!deferred.isCompleted) deferred.complete(null)
+            inFlight.remove(footage.id, deferred)
         }
-        deferred.complete(result)
-        inFlight.remove(footage.id)
-        return result
     }
 
     private suspend fun render(footage: Footage, url: String): File? = withContext(Dispatchers.IO) {

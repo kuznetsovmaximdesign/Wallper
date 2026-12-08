@@ -13,7 +13,6 @@ import com.wallper.live.R
 import com.wallper.live.WallperApplication
 import com.wallper.live.core.Clip
 import java.io.File
-import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
 
 /** Cuts a wallpaper clip (download + remux) and adds it to the library. */
@@ -25,9 +24,15 @@ class ClipExportWorker(context: Context, params: WorkerParameters) : CoroutineWo
         val request = ExportRequest.fromData(inputData) ?: return Result.failure()
         runCatching { setForeground(foregroundInfo(request.title, 0)) }
 
-        val clipId = UUID.randomUUID().toString()
-        val video = container.library.newFile("$clipId.mp4")
-        val cover = container.library.newFile("$clipId.jpg")
+        // The work id stays the same when the system reruns the work (process killed, reboot,
+        // update), so a rerun replaces its own half-written file instead of orphaning it.
+        val clipId = id.toString()
+        // Finished before the system could record it: done, and its file must stay.
+        if (container.library.loaded().any { it.id == clipId }) {
+            return Result.success(workDataOf(ExportScheduler.CLIP_ID to clipId))
+        }
+        val video = container.library.newFile("$clipId.mp4").apply { delete() }
+        val cover = container.library.newFile("$clipId.jpg").apply { delete() }
         var lastReported = -1
         return try {
             val exported = container.exporter.export(
@@ -60,9 +65,10 @@ class ClipExportWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 height = exported.height,
                 createdAt = System.currentTimeMillis(),
             )
-            container.library.add(clip)
+            // Speed and framing first: the clip must never appear (and play) without them.
             container.settings.setSpeed(clipId, request.speed)
             container.settings.setFocus(clipId, request.focus)
+            container.library.add(clip)
             request.assign?.let { container.settings.assign(clipId, it) }
             Result.success(workDataOf(ExportScheduler.CLIP_ID to clipId))
         } catch (e: CancellationException) {

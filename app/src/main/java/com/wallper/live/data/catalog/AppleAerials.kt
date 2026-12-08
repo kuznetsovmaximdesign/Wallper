@@ -45,16 +45,24 @@ class AppleAerials(
     private fun feed(name: String, forceRefresh: Boolean, url: () -> String): Feed {
         val cache = File(cacheDir, "aerials-$name.tar")
         val fresh = cache.exists() && System.currentTimeMillis() - cache.lastModified() < MAX_AGE_MS
-        val tar = if (fresh && !forceRefresh) {
-            cache.readBytes()
-        } else {
-            try {
-                download(url()).also { cache.writeBytes(it) }
-            } catch (e: IOException) {
-                if (cache.exists()) cache.readBytes() else throw e
-            }
+        if (fresh && !forceRefresh) {
+            // A cached copy that no longer parses is dropped and downloaded once more.
+            runCatching { return parseFeed(cache.readBytes()) }
+            cache.delete()
         }
-        return parseFeed(tar)
+        val tar = try {
+            download(url())
+        } catch (e: IOException) {
+            if (cache.exists()) return parseFeed(cache.readBytes()) else throw e
+        }
+        // Only a feed that parses is kept, and a kill mid-write never leaves half of one.
+        val feed = parseFeed(tar)
+        runCatching {
+            val tmp = File(cacheDir, "aerials-$name.tar.tmp")
+            tmp.writeBytes(tar)
+            if (!tmp.renameTo(cache)) tmp.delete()
+        }
+        return feed
     }
 
     internal fun parseFeed(tar: ByteArray): Feed {

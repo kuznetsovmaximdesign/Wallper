@@ -34,6 +34,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
+import okhttp3.Call
+import okhttp3.Request
 
 /** Manual dependency graph: one instance per process, shared by UI, worker and wallpaper. */
 @OptIn(UnstableApi::class)
@@ -79,11 +81,16 @@ class AppContainer(
 
     val exports by lazy { ExportScheduler(WorkManager.getInstance(app)) }
 
-    val mediaSourceFactory: MediaSource.Factory by lazy {
-        DefaultMediaSourceFactory(DefaultDataSource.Factory(app, OkHttpDataSource.Factory(http)))
+    private val lazyCalls = object : Call.Factory {
+        override fun newCall(request: Request): Call = http.newCall(request)
     }
 
-    val loopPlayers by lazy { LoopPlayerFactory(app, mediaSourceFactory, remoteFiles) }
+    val mediaSourceFactory: MediaSource.Factory by lazy {
+        // The HTTP client is built on the first request, not when a local clip starts playing.
+        DefaultMediaSourceFactory(DefaultDataSource.Factory(app, OkHttpDataSource.Factory(lazyCalls)))
+    }
+
+    val loopPlayers by lazy { LoopPlayerFactory(app, mediaSourceFactory, lazy { remoteFiles }) }
 
     val playbackHub by lazy { PlaybackHub(app, loopPlayers, library, settings, mainScope) }
 

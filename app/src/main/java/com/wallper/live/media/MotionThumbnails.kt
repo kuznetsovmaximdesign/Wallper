@@ -317,8 +317,11 @@ class MotionThumbnails(
             throw e
         } finally {
             runCatching { muxer?.release() }
-            runCatching { decoder?.stop(); decoder?.release() }
-            runCatching { encoder?.stop(); encoder?.release() }
+            // stop() throws on a codec in an error state; release() must run regardless.
+            runCatching { decoder?.stop() }
+            runCatching { decoder?.release() }
+            runCatching { encoder?.stop() }
+            runCatching { encoder?.release() }
             runCatching { decoderSurface?.release() }
             runCatching { surfaceTexture?.release() }
             runCatching { program?.release() }

@@ -113,6 +113,7 @@ class LoopSession(
         if (!wantsFade || released || players.size != 1) return
         wantsFade = false
         val partner = factory.create(spec)
+        partner.speed = speed // created after the speed was set: the fade must not slow down
         partner.listener = PlayerListener(partner)
         players += partner
         bindSurfaces()

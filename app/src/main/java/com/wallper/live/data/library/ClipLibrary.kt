@@ -82,9 +82,30 @@ class ClipLibrary(
     }
 
     private suspend fun read(): List<Clip> = withContext(Dispatchers.IO) {
-        if (!index.exists()) return@withContext emptyList()
-        runCatching { json.decodeFromString(ListSerializer(Clip.serializer()), index.readText()) }
-            .getOrDefault(emptyList())
-            .filter { File(directory, it.fileName).exists() }
+        if (!index.exists()) return@withContext emptyList<Clip>().also { sweep(it) }
+        val decoded = runCatching { json.decodeFromString(ListSerializer(Clip.serializer()), index.readText()) }
+            .getOrElse {
+                // Kept aside rather than overwritten by the next save: the clips are still there.
+                runCatching { index.copyTo(File(directory, "library.json.bad"), overwrite = true) }
+                return@withContext emptyList()
+            }
+        decoded.filter { File(directory, it.fileName).exists() }.also { sweep(it) }
+    }
+
+    /**
+     * Deletes files no clip refers to: exports cut short by a kill before they were added.
+     * Only old ones, so a file being written right now is never touched.
+     */
+    private fun sweep(clips: List<Clip>) {
+        val known = clips.flatMapTo(HashSet()) { listOfNotNull(it.fileName, it.coverFileName) }
+        val cutoff = System.currentTimeMillis() - ORPHAN_AGE_MS
+        directory.listFiles()?.forEach { file ->
+            val media = file.name.endsWith(".mp4") || file.name.endsWith(".jpg")
+            if (media && file.name !in known && file.lastModified() < cutoff) file.delete()
+        }
+    }
+
+    private companion object {
+        const val ORPHAN_AGE_MS = 24L * 60 * 60 * 1000
     }
 }

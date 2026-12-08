@@ -207,11 +207,13 @@ class LoopRenderer(private val requestRender: () -> Unit) : GLSurfaceView.Render
             GLES30.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
             GLES30.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
             val st = SurfaceTexture(textures[i])
-            st.setOnFrameAvailableListener {
+            // Delivered on a thread of their own: 30–60 messages a second per video would
+            // otherwise land on the main thread (the GL thread has no looper).
+            st.setOnFrameAvailableListener({
                 lastFrameNanos = System.nanoTime()
                 frameAvailable[i].set(true)
                 requestRender()
-            }
+            }, FrameSignals.handler)
             surfaceTextures[i] = st
             hasFrame[i] = false
             created += Surface(st)
@@ -558,5 +560,14 @@ void main() {
     fragColor = vec4(c + d / 255.0, smoothstep(0.0, 0.18, amount));
 }
 """
+    }
+}
+
+/** One small thread for every renderer's "a new video frame is ready" signals. */
+private object FrameSignals {
+    val handler: android.os.Handler by lazy {
+        val thread = android.os.HandlerThread("video-frames", android.os.Process.THREAD_PRIORITY_DISPLAY)
+        thread.start()
+        android.os.Handler(thread.looper)
     }
 }

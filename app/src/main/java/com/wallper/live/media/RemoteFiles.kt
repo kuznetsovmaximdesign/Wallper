@@ -31,6 +31,7 @@ class RemoteFiles(
     }
     private val inFlight = ConcurrentHashMap<String, Future<ByteArray>>()
     private val lengths = ConcurrentHashMap<String, Long>()
+    private val written = java.util.concurrent.atomic.AtomicInteger()
 
     init {
         prefetcher.execute { trim() }
@@ -77,13 +78,21 @@ class RemoteFiles(
             val data = load(index)
             synchronized(memory) { memory[index] = data }
             val lastChunk = (length - 1) / CHUNK
-            for (ahead in 1..READ_AHEAD) {
-                val next = index + ahead
-                if (next > lastChunk) break
-                prefetch(next)
+            // Reading on in order (playback, export) fetches ahead; a jump (probing the
+            // index, one cover frame) does not pull megabytes it will never use.
+            val sequential = index == lastRead + 1
+            lastRead = index
+            if (sequential) {
+                for (ahead in 1..READ_AHEAD) {
+                    val next = index + ahead
+                    if (next > lastChunk) break
+                    if (!cachedFile(next).exists()) prefetch(next)
+                }
             }
             return data
         }
+
+        @Volatile private var lastRead = -2L
 
         private fun load(index: Long): ByteArray {
             cachedFile(index).takeIf { it.exists() }?.let { file ->
@@ -102,10 +111,14 @@ class RemoteFiles(
                     val start = index * CHUNK
                     val end = minOf(length, start + CHUNK) - 1
                     val bytes = fetchRange(url, start, end)
-                    directory.mkdirs()
+                    // A full disk must not fail the read: the bytes are already here.
                     val tmp = File(directory, "$id.tmp")
-                    tmp.writeBytes(bytes)
-                    tmp.renameTo(file)
+                    runCatching {
+                        directory.mkdirs()
+                        tmp.writeBytes(bytes)
+                        tmp.renameTo(file)
+                    }.onFailure { tmp.delete() }
+                    if (written.incrementAndGet() % TRIM_EVERY == 0) prefetcher.execute { trim() }
                     bytes
                 } finally {
                     inFlight.remove(id)
@@ -152,8 +165,11 @@ class RemoteFiles(
     }
 
     /** Keeps the cache under its budget, dropping the least recently used chunks. */
+    @Synchronized
     private fun trim() {
         val files = directory.listFiles()?.filter { it.isFile } ?: return
+        // Leftovers of writes cut short by a kill.
+        files.filter { it.name.endsWith(".tmp") && System.currentTimeMillis() - it.lastModified() > 60_000 }.forEach { it.delete() }
         var total = files.sumOf { it.length() }
         if (total <= MAX_CACHE_BYTES) return
         for (file in files.sortedBy { it.lastModified() }) {
@@ -173,5 +189,7 @@ class RemoteFiles(
         const val PREFETCH_THREADS = 3
         const val ATTEMPTS = 6
         const val MAX_CACHE_BYTES = 800L shl 20
+        /** The budget is checked again every this many downloaded chunks, not only at start. */
+        const val TRIM_EVERY = 64
     }
 }

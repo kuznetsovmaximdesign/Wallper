@@ -30,8 +30,19 @@ class SettingsRepository(context: Context) {
         .map(::toSettings)
         .distinctUntilChanged()
 
+    /**
+     * A full disk fails the write, not the app: the wallpaper runs in the same process.
+     * Returns false when nothing was saved.
+     */
+    private suspend fun write(change: suspend (MutablePreferences) -> Unit): Boolean = try {
+        store.edit { change(it) }
+        true
+    } catch (e: IOException) {
+        false
+    }
+
     /** Puts [clipId] on the home screen, the lock screen or both, keeping the other one. */
-    suspend fun assign(clipId: String, target: WallpaperTarget) = store.edit { prefs ->
+    suspend fun assign(clipId: String, target: WallpaperTarget) = write { prefs ->
         val home = prefs[ACTIVE_CLIP]
         val lock = prefs[LOCK_CLIP] ?: home
         val (newHome, newLock) = when (target) {
@@ -43,22 +54,22 @@ class SettingsRepository(context: Context) {
         if (newLock == newHome) prefs.remove(LOCK_CLIP) else prefs[LOCK_CLIP] = newLock
     }
 
-    suspend fun setSpeed(clipId: String, speed: Float) = store.edit {
+    suspend fun setSpeed(clipId: String, speed: Float) = write {
         it[floatPreferencesKey(SPEED_PREFIX + clipId)] = Playback.clampSpeed(speed)
     }
 
-    suspend fun setFocus(clipId: String, focus: Focus) = store.edit {
+    suspend fun setFocus(clipId: String, focus: Focus) = write {
         it[floatPreferencesKey(FOCUS_X_PREFIX + clipId)] = focus.x
         it[floatPreferencesKey(FOCUS_Y_PREFIX + clipId)] = focus.y
     }
 
-    suspend fun setSeamlessLoop(enabled: Boolean) = store.edit { it[SEAMLESS] = enabled }
-    suspend fun setParallax(enabled: Boolean) = store.edit { it[PARALLAX] = enabled }
-    suspend fun setPauseOnPowerSave(enabled: Boolean) = store.edit { it[POWER_SAVE] = enabled }
-    suspend fun setFrostReveal(enabled: Boolean) = store.edit { it[FROST_REVEAL] = enabled }
+    suspend fun setSeamlessLoop(enabled: Boolean) = write { it[SEAMLESS] = enabled }
+    suspend fun setParallax(enabled: Boolean) = write { it[PARALLAX] = enabled }
+    suspend fun setPauseOnPowerSave(enabled: Boolean) = write { it[POWER_SAVE] = enabled }
+    suspend fun setFrostReveal(enabled: Boolean) = write { it[FROST_REVEAL] = enabled }
 
     /** Drops every per-clip value of a deleted clip. */
-    suspend fun forget(clipId: String) = store.edit { prefs: MutablePreferences ->
+    suspend fun forget(clipId: String) = write { prefs: MutablePreferences ->
         prefs.remove(floatPreferencesKey(SPEED_PREFIX + clipId))
         prefs.remove(floatPreferencesKey(FOCUS_X_PREFIX + clipId))
         prefs.remove(floatPreferencesKey(FOCUS_Y_PREFIX + clipId))

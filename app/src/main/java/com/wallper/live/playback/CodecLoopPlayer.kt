@@ -130,11 +130,18 @@ class CodecLoopPlayer(
                 }
                 return@post
             }
-            ex.seekTo(startUs + positionMs * 1000, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
-            codec?.let {
-                heldOutput = -1
-                pendingInput = -1
-                it.flush()
+            // A codec in a bad state throws here, on this thread: that must not take the
+            // whole process (and the wallpaper) down, only rebuild the player.
+            try {
+                ex.seekTo(startUs + positionMs * 1000, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                codec?.let {
+                    heldOutput = -1
+                    pendingInput = -1
+                    it.flush()
+                }
+            } catch (e: Exception) {
+                fail(e)
+                return@post
             }
             inputDone = false
             ended = false
@@ -162,19 +169,26 @@ class CodecLoopPlayer(
 
     private fun open() {
         val ex = MediaExtractor()
-        val uri = spec.uri
-        if (uri.scheme == "http" || uri.scheme == "https") {
-            ex.setDataSource(remote.open(uri.toString()))
-        } else {
-            ex.setDataSource(context, uri, null)
+        val trackFormat: MediaFormat
+        try {
+            val uri = spec.uri
+            if (uri.scheme == "http" || uri.scheme == "https") {
+                ex.setDataSource(remote.open(uri.toString()))
+            } else {
+                ex.setDataSource(context, uri, null)
+            }
+            val track = (0 until ex.trackCount).first {
+                ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
+            }
+            ex.selectTrack(track)
+            trackFormat = ex.getTrackFormat(track)
+            maxLayer = HevcTemporalLayers.scanMaxLayer(ex, trackFormat, startUs, spec.maxFps)
+            ex.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+        } catch (e: Exception) {
+            // Retried every few seconds while offline: each attempt must not leak an extractor.
+            ex.release()
+            throw e
         }
-        val track = (0 until ex.trackCount).first {
-            ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
-        }
-        ex.selectTrack(track)
-        val trackFormat = ex.getTrackFormat(track)
-        maxLayer = HevcTemporalLayers.scanMaxLayer(ex, trackFormat, startUs, spec.maxFps)
-        ex.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
         extractor = ex
         format = trackFormat
         val width = trackFormat.getInteger(MediaFormat.KEY_WIDTH)

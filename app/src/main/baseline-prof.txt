@@ -1,0 +1,6 @@
+# Startup and playback code is compiled ahead of time on install, so the first launch
+# and the wallpaper after every update do not start out interpreted.
+HSPLcom/wallper/live/**;->**(**)**
+Lcom/wallper/live/**;
+HSPLandroidx/media3/exoplayer/**;->**(**)**
+HSPLandroidx/media3/common/**;->**(**)**
