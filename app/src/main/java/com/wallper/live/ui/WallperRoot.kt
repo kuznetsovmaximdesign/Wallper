@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.wallper.live.BuildConfig
 import com.wallper.live.R
 import com.wallper.live.core.Foldables
 import com.wallper.live.core.PanelKind
@@ -183,6 +184,8 @@ fun WallperRoot(vm: MainViewModel = viewModel()) {
                     onFootage = { vm.open(EditorTarget.FromFootage(it)) },
                     onClip = { vm.open(EditorTarget.FromClip(it.id)) },
                     onImport = {
+                        // Debug builds log who asked: UI tests read it when the picker appears.
+                        if (BuildConfig.DEBUG) android.util.Log.i("WallperUi", "import requested", Throwable())
                         importer.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
                     },
                     onSettings = { showSettings = true },

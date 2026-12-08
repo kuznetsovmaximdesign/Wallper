@@ -8,6 +8,7 @@ import android.graphics.Rect
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Configurator
@@ -68,8 +69,27 @@ class AppRobot {
         val visibleText = device.findObjects(By.textStartsWith("")).mapNotNull { it.text }.take(12)
         // Tells "the element is not there" from "the app's ids are not reported at all".
         val ids = device.findObjects(By.pkg(packageName)).mapNotNull { runCatching { it.resourceName }.getOrNull() }.distinct().take(12)
+        logHierarchy("missing '$tag'")
         fail("No element '$tag' on screen (in front: ${device.currentPackageName}, text: $visibleText, ids: $ids)")
         error("unreachable")
+    }
+
+    /** Logs every node with an id, a text or a description, with its bounds (for CI logs). */
+    fun logHierarchy(why: String) {
+        runCatching {
+            val out = java.io.ByteArrayOutputStream()
+            device.dumpWindowHierarchy(out)
+            val node = Regex("<node [^>]*>")
+            val attr = { line: String, name: String -> Regex("$name=\"([^\"]*)\"").find(line)?.groupValues?.get(1).orEmpty() }
+            Log.i("WallperTest", "hierarchy ($why), display ${device.displayWidth}x${device.displayHeight}:")
+            node.findAll(out.toString()).map { it.value }.forEach { line ->
+                val id = attr(line, "resource-id")
+                val text = attr(line, "text")
+                val desc = attr(line, "content-desc")
+                if (id.isEmpty() && text.isEmpty() && desc.isEmpty()) return@forEach
+                Log.i("WallperTest", "  ${attr(line, "bounds")} id=$id text=$text desc=$desc pkg=${attr(line, "package")} visible=${attr(line, "visible-to-user")}")
+            }
+        }
     }
 
     /**
