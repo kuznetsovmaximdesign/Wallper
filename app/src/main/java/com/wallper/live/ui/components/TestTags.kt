@@ -23,8 +23,14 @@ object TestTags {
     const val IMPORT = "import"
     const val SETTINGS = "settings"
     const val GRID = "grid"
+    const val CATALOG_ERROR = "catalog-error"
+    const val CATALOG_OFFLINE = "catalog-offline"
+    const val OFFLINE = "offline"
+    const val LIBRARY_EMPTY = "library-empty"
+    const val VIEWER_STATUS = "viewer-status"
 
     fun card(id: String) = "card-$id"
+    fun preparing(id: String) = "preparing-$id"
     fun category(name: String) = "category-$name"
     fun setting(name: String) = "setting-$name"
 }

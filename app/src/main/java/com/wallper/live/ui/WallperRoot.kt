@@ -186,6 +186,7 @@ fun WallperRoot(vm: MainViewModel = viewModel()) {
                         importer.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
                     },
                     onSettings = { showSettings = true },
+                    onCancelExport = vm::cancelExport,
                     selectedId = when (val e = state.editor) {
                         is EditorTarget.FromFootage -> e.footage.id
                         is EditorTarget.FromClip -> e.clipId

@@ -20,10 +20,22 @@
     <string name="category_cities">Города</string>
     <string name="category_night">Ночь</string>
     <string name="category_abstract">Абстракции</string>
-    <string name="catalog_error">Не удалось загрузить каталог. Проверьте интернет.</string>
+    <string name="catalog_error_title">Каталог не загрузился</string>
+    <string name="catalog_error">Серверы Apple не ответили. Попробуйте ещё раз — обычно это помогает.</string>
+    <string name="catalog_offline_title">Нет подключения</string>
+    <string name="catalog_offline_body">Сцены Apple появятся, как только вернётся сеть. Ваши обои работают и без неё.</string>
+    <string name="offline_banner">Нет сети — показываем то, что уже загружено</string>
+    <string name="category_empty">В этой теме пока нет сцен</string>
+    <string name="action_show_all">Показать все</string>
     <string name="action_retry">Повторить</string>
     <string name="library_empty_title">Здесь будут ваши обои</string>
-    <string name="library_empty_body">Выберите видео Apple или добавьте своё — до 30 секунд, без потери качества.</string>
+    <string name="library_empty_body">Выберите сцену Apple или добавьте своё видео — до 2 минут, в исходном качестве.</string>
+    <string name="action_browse">Выбрать обои</string>
+    <string name="action_import_short">Своё видео</string>
+    <string name="export_preparing">Готовим · %1$d%%</string>
+    <string name="action_cancel_export">Отменить подготовку</string>
+    <string name="viewer_offline">Нет сети. Видео начнётся, когда она появится</string>
+    <string name="viewer_slow">Загружаем видео в 4K…</string>
     <string name="action_import">Добавить своё видео</string>
     <string name="badge_active">На экране</string>
 
@@ -48,7 +60,7 @@
     <string name="action_undo">Отменить</string>
     <string name="action_back">Назад</string>
     <string name="action_settings">Настройки</string>
-    <string name="export_failed">Не получилось подготовить видео</string>
+    <string name="export_failed">Не получилось подготовить видео. Проверьте сеть и попробуйте ещё раз</string>
     <string name="toast_applied">Обои установлены</string>
     <string name="toast_updated">Обои обновлены</string>
     <string name="toast_deleted">Обои удалены</string>
@@ -56,12 +68,15 @@
     <string name="select_placeholder">Выберите видео слева</string>
 
     <string name="settings_title">Настройки</string>
+    <string name="settings_section_look">Внешний вид</string>
+    <string name="settings_section_playback">Воспроизведение</string>
+    <string name="settings_section_storage">Хранилище</string>
     <string name="settings_parallax">Параллакс</string>
     <string name="settings_parallax_hint">Кадр смещается при листании рабочих столов</string>
     <string name="settings_battery">Пауза при энергосбережении</string>
     <string name="settings_battery_hint">Видео замирает, когда включено энергосбережение</string>
     <string name="settings_storage">Обои занимают %1$s</string>
-    <string name="settings_about">Видео Apple Aerials загружаются напрямую с серверов Apple на ваше устройство для личного использования. Сохраняется только выбранный фрагмент — до 30 секунд, в исходном 4K-качестве без перекодирования.</string>
+    <string name="settings_about">Видео Apple Aerials загружаются напрямую с серверов Apple на ваше устройство для личного использования. Сохраняется только выбранный фрагмент — до 2 минут, в исходном 4K-качестве без перекодирования.</string>
     <string name="badge_home">Рабочий стол</string>
     <string name="badge_lock">Блокировка</string>
     <string name="settings_frost">Матовое стекло, как iPhone Duo</string>

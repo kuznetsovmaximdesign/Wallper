@@ -26,30 +26,54 @@ class NetworkMonitor(context: Context, private val http: OkHttpClient) {
     /** Increments whenever a new default network (or a VPN on/off) takes over. */
     val changes: StateFlow<Int> = _changes.asStateFlow()
 
+    private val _online = MutableStateFlow(true)
+
+    /** False while the device has no network at all (the gallery then says so). */
+    val online: StateFlow<Boolean> = _online.asStateFlow()
+
     private var current: Network? = null
     private var vpn: Boolean? = null
 
     private val callback = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) = switchTo(network, vpn)
+        override fun onAvailable(network: Network) {
+            // Coming back from no network at all counts as a switch too: what failed offline
+            // (the catalog, a stream) is retried right away.
+            val cameBack = !_online.value
+            _online.value = true
+            switchTo(network, vpn, cameBack)
+        }
 
-        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) =
+        override fun onLost(network: Network) = lost(network)
+
+        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+            _online.value = true
             switchTo(network, capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN))
+        }
     }
 
     init {
-        context.getSystemService(ConnectivityManager::class.java)
-            ?.runCatching { registerDefaultNetworkCallback(callback) }
+        context.getSystemService(ConnectivityManager::class.java)?.runCatching {
+            // No callback arrives when there is no network to begin with.
+            _online.value = activeNetwork != null
+            registerDefaultNetworkCallback(callback)
+        }
     }
 
     @Synchronized
-    private fun switchTo(network: Network, isVpn: Boolean?) {
+    private fun lost(network: Network) {
+        // The default network went away and nothing replaced it.
+        if (current == null || current == network) _online.value = false
+    }
+
+    @Synchronized
+    private fun switchTo(network: Network, isVpn: Boolean?, cameBack: Boolean = false) {
         val previous = current
         val wasVpn = vpn
         current = network
         vpn = isVpn
         val switched = previous != null && previous != network
         val vpnFlipped = wasVpn != null && isVpn != null && wasVpn != isVpn
-        if (!switched && !vpnFlipped) return
+        if (!switched && !vpnFlipped && !cameBack) return
         http.connectionPool.evictAll()
         http.dispatcher.cancelAll()
         _changes.update { it + 1 }

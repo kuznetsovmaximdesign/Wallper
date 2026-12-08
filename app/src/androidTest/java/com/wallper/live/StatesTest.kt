@@ -70,11 +70,15 @@ class StatesTest {
     fun withoutNetworkLocalVideosStillPlay() {
         app.setNetwork(false)
         app.launch()
+        // Offline is said, not hidden: a quiet banner above what is already there.
+        app.find(TestTags.OFFLINE, OFFLINE_NOTICE_MS)
         Screen.awaitMoving({ app.cardArea(SCENE_A) }, START_TIMEOUT_MS, "hero offline")
         app.openFootage(SCENE_B)
         Screen.awaitMoving(app::videoArea, START_TIMEOUT_MS, "viewer offline")
         app.setNetwork(true)
         Screen.assertKeepsPlaying(app::videoArea, 3_000, "when the network comes back")
+        app.closeViewer()
+        assertTrue("The offline banner must go once the network is back", app.gone(TestTags.OFFLINE, OFFLINE_NOTICE_MS))
     }
 
     /** Android may kill the app in the background; coming back must restore where you were. */
@@ -198,5 +202,6 @@ class StatesTest {
     companion object {
         const val START_TIMEOUT_MS = 20_000L
         const val RESUME_TIMEOUT_MS = 8_000L
+        const val OFFLINE_NOTICE_MS = 15_000L
     }
 }

@@ -41,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -471,8 +472,25 @@ private fun VideoPage(
     var picture by remember(spec != null) { mutableStateOf(false) }
     // Until the video has a picture, background thumbnail cutting steps aside for it.
     val context = LocalContext.current
-    val motionThumbs = remember(context) { (context.applicationContext as WallperApplication).container.motionThumbs }
+    val container = remember(context) { (context.applicationContext as WallperApplication).container }
+    val motionThumbs = container.motionThumbs
     val starting = spec != null && !picture
+    // Waiting is never silent: offline it says why, a slow start says it is still coming.
+    val online by container.network.online.collectAsState()
+    val streamed = spec?.uri?.scheme?.startsWith("http") == true
+    var slow by remember(spec) { mutableStateOf(false) }
+    LaunchedEffect(starting) {
+        slow = false
+        if (!starting) return@LaunchedEffect
+        delay(SLOW_START_MS)
+        slow = true
+    }
+    val status = when {
+        !starting -> null
+        streamed && !online -> R.string.viewer_offline
+        slow -> R.string.viewer_slow
+        else -> null
+    }
     LaunchedEffect(starting) {
         if (!starting) return@LaunchedEffect
         motionThumbs.hold()
@@ -514,9 +532,28 @@ private fun VideoPage(
                 if (loop != null && portrait) {
                     InlineVideo(LoopSpec(Uri.fromFile(loop), loopMs = 0, fadeMs = 0))
                 }
-                if (spec != null && loop == null) {
+                if (spec != null && loop == null && status != R.string.viewer_offline) {
                     LoadingIndicator(Modifier.align(Alignment.Center), color = Color.White)
                 }
+            }
+        }
+        AnimatedVisibility(
+            visible = status != null,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.Center).padding(top = if (loop == null) 120.dp else 0.dp),
+        ) {
+            // Keeps the last message while fading out.
+            var shown by remember { mutableStateOf(R.string.viewer_slow) }
+            if (status != null) shown = status
+            GlassSurface(RoundedCornerShape(50), Modifier.padding(horizontal = 24.dp).testTag(TestTags.VIEWER_STATUS)) {
+                Text(
+                    stringResource(shown),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color.White,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                )
             }
         }
     }
@@ -707,6 +744,7 @@ private var swipeHintShown = false
 // endregion
 
 private const val COVER_FADE_MS = 320
+private const val SLOW_START_MS = 6_000L
 private val TOUCH_TARGET = 48.dp
 private const val START_HOLD_MS = 8_000L
 private const val SAVE_EDIT_MS = 300L

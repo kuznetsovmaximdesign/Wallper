@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -35,6 +37,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.FilledTonalIconButton
@@ -106,6 +119,7 @@ fun HomeScreen(
     onImport: () -> Unit,
     onSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    onCancelExport: (java.util.UUID) -> Unit = {},
     selectedId: String? = null,
     /** Off while the side-by-side viewer is playing, so only one decoder runs. */
     autoplay: Boolean = true,
@@ -151,7 +165,7 @@ fun HomeScreen(
             fullWidth("header") { Header(state.tab, onSettings) }
             when (state.tab) {
                 HomeTab.Apple -> appleTab(state, onCategory, onRetry, onFootage, selectedId, playing)
-                HomeTab.Mine -> mineTab(state, onClip, selectedId, playing)
+                HomeTab.Mine -> mineTab(state, onClip, onImport, { onTab(HomeTab.Apple) }, onCancelExport, selectedId, playing)
             }
         }
 
@@ -216,26 +230,60 @@ private fun LazyGridScope.appleTab(
     selectedId: String?,
     playing: Set<String>,
 ) {
-    fullWidth("categories") { Categories(state.categories, state.category, onCategory) }
-    when (state.catalog) {
+    val catalog = state.catalog
+    if (catalog is CatalogState.Ready) {
+        fullWidth("categories") { Categories(state.categories, state.category, onCategory) }
+    } else {
+        fullWidth("categories-skeleton") { CategoriesSkeleton() }
+    }
+    when (catalog) {
         CatalogState.Loading -> {
             fullWidth("hero-skeleton") { Box(Modifier.aspectRatio(HERO_RATIO).clip(HeroShape).shimmer()) }
             items(6, key = { "skeleton-$it" }) { Box(Modifier.aspectRatio(CARD_RATIO).clip(CardShape).shimmer()) }
         }
         CatalogState.Error -> fullWidth("error") {
-            Column(Modifier.fillMaxWidth().padding(vertical = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(stringResource(R.string.catalog_error), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                TextButton(onClick = onRetry) { Text(stringResource(R.string.action_retry), maxLines = 1, softWrap = false) }
+            if (state.online) {
+                StatusBlock(
+                    icon = Icons.Filled.Warning,
+                    title = stringResource(R.string.catalog_error_title),
+                    body = stringResource(R.string.catalog_error),
+                    action = stringResource(R.string.action_retry),
+                    actionIcon = Icons.Filled.Refresh,
+                    onAction = onRetry,
+                    tag = TestTags.CATALOG_ERROR,
+                )
+            } else {
+                // Comes back by itself with the network (see AppContainer.network).
+                StatusBlock(
+                    icon = Icons.Filled.Info,
+                    title = stringResource(R.string.catalog_offline_title),
+                    body = stringResource(R.string.catalog_offline_body),
+                    action = stringResource(R.string.action_retry),
+                    actionIcon = Icons.Filled.Refresh,
+                    onAction = onRetry,
+                    tag = TestTags.CATALOG_OFFLINE,
+                )
             }
         }
         is CatalogState.Ready -> {
+            if (!state.online) fullWidth("offline") { OfflineBanner() }
             val all = state.visibleFootage
             val hero = all.firstOrNull()
-            if (hero != null) {
-                item(key = hero.id, span = { GridItemSpan(maxLineSpan) }) {
-                    FootageCard(hero, state, hero.id == selectedId, hero.id in playing, hero = true) {
-                        onFootage(hero)
-                    }
+            if (hero == null) {
+                fullWidth("category-empty") {
+                    StatusBlock(
+                        icon = Icons.Filled.Info,
+                        title = stringResource(R.string.category_empty),
+                        body = null,
+                        action = stringResource(R.string.action_show_all),
+                        onAction = { onCategory(null) },
+                    )
+                }
+                return
+            }
+            item(key = hero.id, span = { GridItemSpan(maxLineSpan) }) {
+                FootageCard(hero, state, hero.id == selectedId, hero.id in playing, hero = true) {
+                    onFootage(hero)
                 }
             }
             items(all.drop(1), key = { it.id }) { footage ->
@@ -250,31 +298,26 @@ private fun LazyGridScope.appleTab(
 private fun LazyGridScope.mineTab(
     state: MainUiState,
     onClip: (Clip) -> Unit,
+    onImport: () -> Unit,
+    onBrowse: () -> Unit,
+    onCancelExport: (java.util.UUID) -> Unit,
     selectedId: String?,
     playing: Set<String>,
 ) {
-    state.exports.filter { it.state == ExportJob.State.Running && it.footageId == null }.forEach { job ->
-        item(key = "job-${job.id}") {
-            Box(Modifier.aspectRatio(CARD_RATIO).clip(CardShape).shimmer(), contentAlignment = Alignment.Center) {
-                ProgressBadge(job.progress)
-            }
-        }
+    // Right after a cold start the library is still being read: not "empty" yet.
+    if (!state.libraryLoaded) {
+        items(4, key = { "mine-skeleton-$it" }) { Box(Modifier.aspectRatio(CARD_RATIO).clip(CardShape).shimmer()) }
+        return
+    }
+    // Wallpapers being prepared stand in the grid where they will appear.
+    items(state.runningExports, key = { "job-${it.id}" }) { job ->
+        PreparingCard(job, onCancel = { onCancelExport(job.id) })
     }
     items(state.clips, key = { it.id }) { clip ->
         ClipCard(clip, state.rolesOf(clip), clip.id == selectedId, clip.id in playing) { onClip(clip) }
     }
-    if (state.clips.isEmpty()) {
-        fullWidth("empty") {
-            Column(Modifier.fillMaxWidth().padding(vertical = 32.dp)) {
-                Text(stringResource(R.string.library_empty_title), style = MaterialTheme.typography.titleLarge)
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    stringResource(R.string.library_empty_body),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
+    if (state.clips.isEmpty() && state.runningExports.isEmpty()) {
+        fullWidth("empty") { LibraryEmpty(onBrowse, onImport) }
     }
 }
 
@@ -537,6 +580,177 @@ private fun ToolbarTab(label: String, selected: Boolean, tag: String, onClick: (
     }
 }
 
+/** Icon, message and one clear way forward: the error, offline and empty states. */
+@Composable
+private fun StatusBlock(
+    icon: ImageVector,
+    title: String,
+    body: String?,
+    action: String,
+    onAction: () -> Unit,
+    actionIcon: ImageVector? = null,
+    tag: String? = null,
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(top = 40.dp, bottom = 24.dp, start = 8.dp, end = 8.dp)
+            .then(if (tag != null) Modifier.testTag(tag) else Modifier),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier.size(72.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(32.dp))
+        }
+        Spacer(Modifier.height(20.dp))
+        Text(title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+        if (body != null) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                body,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.widthIn(max = 360.dp),
+            )
+        }
+        Spacer(Modifier.height(20.dp))
+        FilledTonalButton(
+            onClick = onAction,
+            modifier = Modifier.heightIn(min = 48.dp),
+        ) {
+            if (actionIcon != null) {
+                Icon(actionIcon, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
+                Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+            }
+            Text(action, maxLines = 1, softWrap = false)
+        }
+    }
+}
+
+/** The library has nothing yet: two equal ways to fill it. */
+@Composable
+private fun LibraryEmpty(onBrowse: () -> Unit, onImport: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().padding(top = 32.dp, bottom = 24.dp).testTag(TestTags.LIBRARY_EMPTY),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        // Three empty frames hint at what will fill this space.
+        Box(Modifier.size(width = 156.dp, height = 124.dp), contentAlignment = Alignment.Center) {
+            listOf(-8f, 8f, 0f).forEach { tilt ->
+                Box(
+                    Modifier
+                        .size(width = 64.dp, height = 112.dp)
+                        .graphicsLayer {
+                            rotationZ = tilt
+                            // Fanned out like cards in a hand, the middle one on top and raised.
+                            translationX = (tilt * 5).dp.toPx()
+                            translationY = if (tilt == 0f) -6.dp.toPx() else 0f
+                        }
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp)),
+                )
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+        Text(stringResource(R.string.library_empty_title), style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            stringResource(R.string.library_empty_body),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.widthIn(max = 360.dp),
+        )
+        Spacer(Modifier.height(20.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(onClick = onBrowse, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(stringResource(R.string.action_browse), maxLines = 1, softWrap = false)
+            }
+            FilledTonalButton(onClick = onImport, modifier = Modifier.heightIn(min = 48.dp)) {
+                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
+                Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+                Text(stringResource(R.string.action_import_short), maxLines = 1, softWrap = false)
+            }
+        }
+    }
+}
+
+/** A quiet pill above the grid while there is no network. */
+@Composable
+private fun OfflineBanner() {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(bottom = 4.dp)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(50))
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .testTag(TestTags.OFFLINE),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(8.dp).background(MaterialTheme.colorScheme.tertiary, CircleShape))
+        Spacer(Modifier.width(10.dp))
+        Text(
+            stringResource(R.string.offline_banner),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+        )
+    }
+}
+
+/** Topic buttons while the catalog loads: same height, so nothing jumps when they arrive. */
+@Composable
+private fun CategoriesSkeleton() {
+    Row(Modifier.padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf(56.dp, 72.dp, 88.dp, 64.dp).forEach { width ->
+            Box(Modifier.size(width = width, height = 40.dp).clip(RoundedCornerShape(50)).shimmer())
+        }
+    }
+}
+
+/** A wallpaper being cut: where it will appear, with its progress and a way to stop it. */
+@Composable
+private fun PreparingCard(job: ExportJob, onCancel: () -> Unit) {
+    val percent = (job.progress * 100).toInt().coerceIn(0, 100)
+    Box(
+        Modifier
+            .aspectRatio(CARD_RATIO)
+            .clip(CardShape)
+            .shimmer()
+            .semantics { contentDescription = listOfNotNull(job.title, "$percent%").joinToString(", ") }
+            .testTag(TestTags.preparing(job.id.toString())),
+    ) {
+        Box(Modifier.align(Alignment.Center)) { ProgressBadge(job.progress, size = 56.dp) }
+        IconButton(
+            onClick = onCancel,
+            modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(48.dp),
+        ) {
+            Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.action_cancel_export), tint = Color.White)
+        }
+        Column(Modifier.align(Alignment.BottomStart).padding(14.dp)) {
+            Text(
+                stringResource(R.string.export_preparing, percent).uppercase(),
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.75f),
+                maxLines = 1,
+            )
+            if (job.title != null) {
+                Text(
+                    job.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun StatusBadge(label: Int) {
     Row(
@@ -552,11 +766,13 @@ private fun StatusBadge(label: Int) {
 }
 
 @Composable
-private fun ProgressBadge(progress: Float) {
-    Box(Modifier.size(40.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape), contentAlignment = Alignment.Center) {
+private fun ProgressBadge(progress: Float, size: androidx.compose.ui.unit.Dp = 40.dp) {
+    // Progress glides between the worker's reports instead of jumping.
+    val shown by androidx.compose.animation.core.animateFloatAsState(progress.coerceIn(0.02f, 1f), label = "progress")
+    Box(Modifier.size(size).background(Color.Black.copy(alpha = 0.55f), CircleShape), contentAlignment = Alignment.Center) {
         CircularWavyProgressIndicator(
-            progress = { progress.coerceIn(0.02f, 1f) },
-            modifier = Modifier.size(30.dp),
+            progress = { shown },
+            modifier = Modifier.size(size * 0.75f),
             color = Color.White,
             trackColor = Color.White.copy(alpha = 0.2f),
         )

@@ -56,6 +56,10 @@ data class MainUiState(
     val exports: List<ExportJob> = emptyList(),
     val liveWallpaperActive: Boolean = false,
     val editor: EditorTarget? = null,
+    /** The device has a network; without one the gallery shows what it has and says so. */
+    val online: Boolean = true,
+    /** The library index has been read (right after a cold start it has not yet). */
+    val libraryLoaded: Boolean = true,
     /** Android 14+: the user can pick home screen, lock screen or both. */
     val separateLock: Boolean = WallpaperRoles.separateLockSupported,
 ) {
@@ -68,6 +72,10 @@ data class MainUiState(
             val items = (catalog as? CatalogState.Ready)?.items.orEmpty()
             return FootageCategory.entries.filter { topic -> items.any(topic::includes) }
         }
+
+    /** Wallpapers being prepared right now, newest first. */
+    val runningExports: List<ExportJob>
+        get() = exports.filter { it.state == ExportJob.State.Running }
 
     fun runningExport(footageId: String?): ExportJob? =
         exports.firstOrNull { it.footageId == footageId && it.state == ExportJob.State.Running }
@@ -111,13 +119,15 @@ class MainViewModel(application: Application, private val saved: SavedStateHandl
         list.filterNot { it.id in hidden }
     }
 
+    private val device = combine(container.network.online, container.library.isLoaded) { online, loaded -> online to loaded }
+
     val state: StateFlow<MainUiState> = combine(
         navigation,
         container.catalog.state,
-        clips,
+        combine(clips, device) { list, d -> list to d },
         combine(container.settings.settings, liveActive) { s, a -> s to a },
         container.exports.jobs,
-    ) { (t, c, e), catalog, clipList, (settings, active), jobs ->
+    ) { (t, c, e), catalog, (clipList, d), (settings, active), jobs ->
         MainUiState(
             tab = t,
             category = c,
@@ -127,6 +137,8 @@ class MainViewModel(application: Application, private val saved: SavedStateHandl
             exports = jobs,
             liveWallpaperActive = active,
             editor = e,
+            online = d.first,
+            libraryLoaded = d.second,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MainUiState())
 
@@ -242,6 +254,9 @@ class MainViewModel(application: Application, private val saved: SavedStateHandl
         )
     }
 
+    /** Stops preparing a wallpaper; nothing is added and nothing is reported as failed. */
+    fun cancelExport(id: java.util.UUID) = container.exports.cancel(id)
+
     fun saveSpeed(clipId: String, speed: Float) = viewModelScope.launch { container.settings.setSpeed(clipId, speed) }
     fun saveFocus(clipId: String, focus: Focus) = viewModelScope.launch { container.settings.setFocus(clipId, focus) }
 
@@ -286,7 +301,12 @@ class MainViewModel(application: Application, private val saved: SavedStateHandl
             return
         }
         for (job in finished) {
+            if (job.state == ExportJob.State.Cancelled) {
+                pendingTargets.remove(job.footageId.orEmpty())
+                continue
+            }
             if (job.state == ExportJob.State.Failed) {
+                pendingTargets.remove(job.footageId.orEmpty())
                 send(UiEvent.Message(R.string.export_failed))
                 continue
             }

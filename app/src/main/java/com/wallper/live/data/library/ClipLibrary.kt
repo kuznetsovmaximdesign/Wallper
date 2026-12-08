@@ -27,10 +27,15 @@ class ClipLibrary(
     val clips: StateFlow<List<Clip>> = _clips.asStateFlow()
 
     private val ready = CompletableDeferred<Unit>()
+    private val _isLoaded = MutableStateFlow(false)
+
+    /** False for the first moments after a cold start, while the index is still being read. */
+    val isLoaded: StateFlow<Boolean> = _isLoaded.asStateFlow()
 
     init {
         scope.launch {
             mutex.withLock { _clips.value = read() }
+            _isLoaded.value = true
             ready.complete(Unit)
         }
     }

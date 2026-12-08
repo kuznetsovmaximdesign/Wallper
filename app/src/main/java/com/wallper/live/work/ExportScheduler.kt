@@ -15,8 +15,10 @@ data class ExportJob(
     val state: State,
     val progress: Float,
     val clipId: String?,
+    /** What is being prepared, for the card that stands in for it meanwhile. */
+    val title: String? = null,
 ) {
-    enum class State { Running, Succeeded, Failed }
+    enum class State { Running, Succeeded, Failed, Cancelled }
 }
 
 class ExportScheduler(private val workManager: WorkManager) {
@@ -27,6 +29,7 @@ class ExportScheduler(private val workManager: WorkManager) {
             .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             .addTag(TAG)
             .apply { request.footageId?.let { addTag(FOOTAGE_TAG_PREFIX + it) } }
+            .addTag(TITLE_TAG_PREFIX + request.title.take(MAX_TITLE))
             .build()
         val name = request.footageId?.let { "export-$it" } ?: "export-${work.id}"
         workManager.enqueueUniqueWork(name, ExistingWorkPolicy.KEEP, work)
@@ -44,11 +47,14 @@ class ExportScheduler(private val workManager: WorkManager) {
                 footageId = info.tags.firstOrNull { it.startsWith(FOOTAGE_TAG_PREFIX) }?.removePrefix(FOOTAGE_TAG_PREFIX),
                 state = when (info.state) {
                     WorkInfo.State.SUCCEEDED -> ExportJob.State.Succeeded
-                    WorkInfo.State.FAILED, WorkInfo.State.CANCELLED -> ExportJob.State.Failed
+                    WorkInfo.State.FAILED -> ExportJob.State.Failed
+                    // Stopped by the person: nothing went wrong.
+                    WorkInfo.State.CANCELLED -> ExportJob.State.Cancelled
                     else -> ExportJob.State.Running
                 },
                 progress = info.progress.getFloat(PROGRESS, 0f),
                 clipId = info.outputData.getString(CLIP_ID),
+                title = info.tags.firstOrNull { it.startsWith(TITLE_TAG_PREFIX) }?.removePrefix(TITLE_TAG_PREFIX),
             )
         }
     }
@@ -56,6 +62,8 @@ class ExportScheduler(private val workManager: WorkManager) {
     companion object {
         const val TAG = "export"
         private const val FOOTAGE_TAG_PREFIX = "footage:"
+        private const val TITLE_TAG_PREFIX = "title:"
+        private const val MAX_TITLE = 80
         const val PROGRESS = "progress"
         const val CLIP_ID = "clip_id"
     }

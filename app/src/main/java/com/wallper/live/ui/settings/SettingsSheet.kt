@@ -2,6 +2,8 @@ package com.wallper.live.ui.settings
 
 import android.text.format.Formatter
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -56,6 +58,8 @@ fun SettingsSheet(
         Column(
             Modifier
                 .semantics { testTagsAsResourceId = true } // the sheet is a separate window
+                // Folded in landscape or with large text the sheet is taller than the screen.
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 12.dp)
                 .navigationBarsPadding()
                 .padding(bottom = 16.dp),
@@ -65,10 +69,12 @@ fun SettingsSheet(
                 style = MaterialTheme.typography.headlineSmall,
                 modifier = Modifier.padding(horizontal = 12.dp),
             )
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(8.dp))
+            SectionLabel(R.string.settings_section_look)
             ToggleRow("frost", R.string.settings_frost, R.string.settings_frost_hint, settings.frostReveal, onFrost)
-            ToggleRow("seamless", R.string.editor_loop, R.string.editor_loop_hint, settings.seamlessLoop, onSeamless)
             ToggleRow("parallax", R.string.settings_parallax, R.string.settings_parallax_hint, settings.parallax, onParallax)
+            SectionLabel(R.string.settings_section_playback)
+            ToggleRow("seamless", R.string.editor_loop, R.string.editor_loop_hint, settings.seamlessLoop, onSeamless)
             ToggleRow(
                 "battery",
                 R.string.settings_battery,
@@ -77,6 +83,7 @@ fun SettingsSheet(
                 onPowerSave,
             )
             HorizontalDivider(Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            SectionLabel(R.string.settings_section_storage)
             Text(
                 stringResource(R.string.settings_storage, Formatter.formatShortFileSize(context, storageBytes)),
                 style = MaterialTheme.typography.titleSmall,
@@ -98,6 +105,16 @@ fun SettingsSheet(
             )
         }
     }
+}
+
+@Composable
+private fun SectionLabel(text: Int) {
+    Text(
+        stringResource(text),
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.tertiary,
+        modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 4.dp),
+    )
 }
 
 @Composable
