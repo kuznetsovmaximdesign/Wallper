@@ -588,7 +588,9 @@ private fun BottomToolbar(
             onClick = onImport,
             containerColor = MaterialTheme.colorScheme.primary,
             contentColor = MaterialTheme.colorScheme.onPrimary,
-            modifier = Modifier.testTag(TestTags.IMPORT),
+            // The toolbar FAB fills whatever it is given (its own toolbar layout sizes it):
+            // standalone it needs the expanded toolbar's FAB size, or it swallows the screen.
+            modifier = Modifier.size(ToolbarFabSize).testTag(TestTags.IMPORT),
         ) {
             Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.action_import))
         }
@@ -597,6 +599,7 @@ private fun BottomToolbar(
 
 private val ToolbarGlass = Color(0xFF17171E)
 private val ToolbarFabGap = 8.dp
+private val ToolbarFabSize = 56.dp
 
 @Composable
 private fun ToolbarTab(label: String, selected: Boolean, tag: String, onClick: () -> Unit) {
