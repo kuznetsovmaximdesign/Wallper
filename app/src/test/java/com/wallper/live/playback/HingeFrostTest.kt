@@ -170,6 +170,20 @@ class HingeFrostTest {
     }
 
     @Test
+    fun anglesFollowIphoneDuo() {
+        // Full glass at 90° and below, half at 135°, clear when flat.
+        assertEquals(1f, HingeFrost.frostAt(PanelKind.Inner, 90f), 0f)
+        assertEquals(1f, HingeFrost.frostAt(PanelKind.Inner, 30f), 0f)
+        assertEquals(0.5f, HingeFrost.frostAt(PanelKind.Inner, 135f), 0.001f)
+        assertEquals(0f, HingeFrost.frostAt(PanelKind.Inner, 180f), 0f)
+        assertTrue(HingeFrost.frostAt(PanelKind.Inner, 172f) < 0.03f) // a Fold that reports 172° flat
+        // The cover panel frosts as the phone opens towards 90°.
+        assertEquals(0f, HingeFrost.frostAt(PanelKind.Cover, 0f), 0f)
+        assertEquals(0.5f, HingeFrost.frostAt(PanelKind.Cover, 45f), 0.001f)
+        assertEquals(1f, HingeFrost.frostAt(PanelKind.Cover, 90f), 0f)
+    }
+
+    @Test
     fun restLeavesASharpPictureAtOnce() {
         // Hidden mid-unfold: the frame the system keeps showing must not be frosted.
         val glass = frost(PanelKind.Inner)

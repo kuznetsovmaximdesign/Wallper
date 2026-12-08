@@ -137,11 +137,14 @@ class HingeFrost {
     companion object {
         const val OPEN = 180f
 
-        /** Fully frosted by the time the inner panel is this far from flat. */
-        private const val INNER_RANGE = 150f
+        /**
+         * As on iPhone Duo: the inner panel's glass is full at 90° and below and clears
+         * smoothly as the phone opens flat (half at 135°).
+         */
+        private const val INNER_RANGE = 90f
 
-        /** The cover panel frosts over during the first degrees of opening. */
-        private const val COVER_RANGE = 25f
+        /** The cover panel frosts over as the phone opens to 90° (iPhone Duo's outer ramp). */
+        private const val COVER_RANGE = 90f
 
         private const val FINE_OMEGA = 16f // ≈ 0.3 s to settle
         private const val COARSE_OMEGA = 9f // ≈ 0.55 s across a 90° stop

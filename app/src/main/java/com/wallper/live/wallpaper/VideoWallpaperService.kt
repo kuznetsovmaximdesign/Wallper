@@ -172,6 +172,7 @@ class VideoWallpaperService : WallpaperService() {
                 Surface.ROTATION_0
             }
             renderer.creaseVertical = rotation == Surface.ROTATION_0 || rotation == Surface.ROTATION_180
+            renderer.movingSide = Foldables.movingSide(rotation)
         }
 
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {

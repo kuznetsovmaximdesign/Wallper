@@ -42,4 +42,13 @@ class FoldablesTest {
         assertEquals(PanelKind.Regular, Foldables.classify(2200, 2400, foldable = false))
         assertEquals(PanelKind.Regular, kind(0, 2400))
     }
+
+    @Test
+    fun theCoverLeafSwingsFromTheNaturalLeftEdge() {
+        // Fold and Honor Magic V open like a book: the cover-screen leaf swings out left.
+        assertEquals(-1f, Foldables.movingSide(0), 0f)
+        assertEquals(-1f, Foldables.movingSide(1), 0f) // left edge now at the bottom
+        assertEquals(1f, Foldables.movingSide(2), 0f)
+        assertEquals(1f, Foldables.movingSide(3), 0f)
+    }
 }

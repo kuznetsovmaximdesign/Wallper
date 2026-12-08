@@ -90,6 +90,12 @@ class LoopRenderer(private val requestRender: () -> Unit) : GLSurfaceView.Render
     @Volatile var creaseVertical = true
 
     /**
+     * Side of the crease whose leaf swings when the phone opens, along the axis across the
+     * crease in GL space: -1 left (or bottom), 1 right (or top). See [Foldables.movingSide].
+     */
+    @Volatile var movingSide = -1f
+
+    /**
      * Coarse sensors (Samsung reports only 0/90/180°) need a softer spring so the
      * jumps between stops turn into one smooth motion.
      */
@@ -369,11 +375,13 @@ class LoopRenderer(private val requestRender: () -> Unit) : GLSurfaceView.Render
         GLES30.glUniform1f(uFrostAmount, frost)
         GLES30.glUniform2f(uFrostTexel, 1f / frostWidth, 1f / frostHeight)
         GLES30.glUniform1f(uFrostFold, fold)
-        // x: 0 = uniform frost (cover), 1 = hinged halves (inner); y: crease vertical?
-        GLES30.glUniform2f(
+        // x: 0 = uniform frost (cover), 1 = hinged leaf (inner); y: crease vertical?
+        // z: which side of the crease swings (-1: left/bottom, 1: right/top in GL space).
+        GLES30.glUniform3f(
             uFrostCrease,
             if (panel == PanelKind.Inner) 1f else 0f,
             if (creaseVertical) 1f else 0f,
+            movingSide,
         )
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
     }
@@ -643,7 +651,7 @@ precision highp float;
 uniform sampler2D uFrostTex;
 uniform float uAmount;
 uniform float uFold;
-uniform vec2 uCrease;
+uniform vec3 uCrease;
 uniform vec2 uTexel;
 in vec2 vUv;
 out vec4 fragColor;
@@ -663,12 +671,15 @@ const vec2 POISSON[12] = vec2[12](
 void main() {
     vec2 uv = (vUv - 0.5) / (1.0 + 0.07 * uAmount) + 0.5;
 
+    // iPhone Duo: only the leaf that swings (the one carrying the cover screen) is glass.
+    // Sharp at the hinge, blurrier and darker towards its far edge; the other half stays
+    // sharp. uCrease.z says which side of the crease swings.
+    bool hinged = uCrease.x > 0.5;
     float across = uCrease.y > 0.5 ? vUv.x : vUv.y;   // coordinate across the crease
-    float edge = abs(across - 0.5) * 2.0;              // 0 at the crease, 1 at the far edge
-    float pane = uCrease.x > 0.5 ? mix(0.3, 1.0, edge) : 1.0;
-    float fold = uFold * pane;
-    if (uCrease.x > 0.5) {
-        // Perspective: the far edge of a tilted pane looks shorter.
+    float edge = hinged ? clamp((across - 0.5) * 2.0 * uCrease.z, 0.0, 1.0) : 1.0;
+    float fold = uFold * (hinged ? pow(edge, 1.35) : 1.0);
+    if (hinged && edge > 0.0) {
+        // Perspective: the far edge of the tilted leaf looks shorter.
         float squeeze = 1.0 - 0.09 * uFold * edge;
         if (uCrease.y > 0.5) uv.y = (uv.y - 0.5) * (1.0 / squeeze) + 0.5;
         else uv.x = (uv.x - 0.5) * (1.0 / squeeze) + 0.5;
@@ -691,9 +702,11 @@ void main() {
         weight += w;
     }
     c /= weight;
-    // Milky veil + gentle grain sell the "glass" rather than a plain blur.
-    c = mix(c, vec3(0.92), 0.16 * uAmount + 0.10 * fold);
-    c *= 1.0 - 0.42 * fold;
+    // Milky veil (the wake reveal) + gentle grain sell the "glass" rather than a plain blur.
+    c = mix(c, vec3(0.92), 0.16 * uAmount);
+    // The leaf darkens from a fifth of the way out, to black at the far edge when folded.
+    float shade = hinged ? min(1.0, 2.0 * uFold * pow(clamp((edge - 0.2) / 0.8, 0.0, 1.0), 1.35)) : 0.42 * fold;
+    c *= 1.0 - shade;
     c += (hash(gl_FragCoord.xy) - 0.5) * 0.035 * amount;
     float d = hash(gl_FragCoord.yx + 7.7) + hash(gl_FragCoord.xy + 3.3) - 1.0;
     // Over the sharp picture: light frost dissolves in and out rather than popping.
