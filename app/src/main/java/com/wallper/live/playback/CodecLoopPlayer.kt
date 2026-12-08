@@ -9,6 +9,7 @@ import android.os.HandlerThread
 import android.os.Looper
 import android.util.Log
 import android.view.Surface
+import java.nio.ByteBuffer
 import com.wallper.live.media.HevcTemporalLayers
 import com.wallper.live.media.RemoteFiles
 
@@ -220,24 +221,54 @@ class CodecLoopPlayer(
             if (inputDone) return
             if (pendingInput < 0) pendingInput = decoder.dequeueInputBuffer(0)
             if (pendingInput < 0) return
-            val buffer = decoder.getInputBuffer(pendingInput) ?: return
-            val size = ex.readSampleData(buffer, 0)
             val timeUs = ex.sampleTime
-            if (size < 0 || timeUs > endUs) {
+            val sampleSize = ex.sampleSize
+            if (sampleSize < 0 || timeUs < 0 || timeUs > endUs) {
                 decoder.queueInputBuffer(pendingInput, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                 pendingInput = -1
                 inputDone = true
                 return
             }
-            buffer.position(0)
-            val layer = if (maxLayer == Int.MAX_VALUE) 0 else HevcTemporalLayers.temporalId(buffer, size) ?: 0
-            if (layer <= maxLayer) {
-                val flags = if (ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
-                decoder.queueInputBuffer(pendingInput, 0, size, timeUs, flags)
-                pendingInput = -1
+            val flags = if (ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+            if (maxLayer == Int.MAX_VALUE) {
+                // Every frame is kept: straight into the decoder.
+                val buffer = decoder.getInputBuffer(pendingInput) ?: return
+                val size = ex.readSampleData(buffer, 0)
+                if (size >= 0) {
+                    decoder.queueInputBuffer(pendingInput, 0, size, timeUs, flags)
+                    pendingInput = -1
+                }
+            } else {
+                // The sample is read and inspected in our own buffer, and the decoder's buffer
+                // is touched only to copy a frame that is kept. Parsing inside the decoder's
+                // memory crashed natively when the system reclaimed the codec mid-read.
+                val own = sampleBuffer(sampleSize.toInt())
+                val size = ex.readSampleData(own, 0)
+                if (size >= 0) {
+                    own.position(0)
+                    own.limit(size)
+                    val layer = HevcTemporalLayers.temporalId(own, size) ?: 0
+                    if (layer <= maxLayer) {
+                        val buffer = decoder.getInputBuffer(pendingInput) ?: return
+                        own.position(0)
+                        buffer.clear()
+                        buffer.put(own)
+                        decoder.queueInputBuffer(pendingInput, 0, size, timeUs, flags)
+                        pendingInput = -1
+                    }
+                }
             }
             ex.advance()
         }
+    }
+
+    private var sampleScratch: ByteBuffer? = null
+
+    /** A reusable buffer of at least [size] bytes, grown as samples get bigger. */
+    private fun sampleBuffer(size: Int): ByteBuffer {
+        val current = sampleScratch
+        if (current != null && current.capacity() >= size) return current.also { it.clear() }
+        return ByteBuffer.allocateDirect(maxOf(size, 1 shl 20)).also { sampleScratch = it }
     }
 
     /** Renders decoded pictures on time (or drops late/pre-window ones). */

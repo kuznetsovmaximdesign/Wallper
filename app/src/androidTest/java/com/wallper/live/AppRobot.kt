@@ -236,7 +236,13 @@ class AppRobot {
     fun scrollTo(tag: String): UiObject2 {
         repeat(6) {
             reportViewIds()
-            device.findObject(By.res(tag))?.takeIf { runCatching { it.visibleBounds.height() > 40 }.getOrDefault(false) }?.let { return it }
+            // Visible and clear of the floating toolbar, which covers the bottom of the grid:
+            // a tap on a card's visible middle must land on the card.
+            val toolbarTop = device.findObject(By.res(TestTags.TAB_GALLERY))?.let { runCatching { it.visibleBounds.top }.getOrNull() }
+                ?: Int.MAX_VALUE
+            device.findObject(By.res(tag))?.takeIf { card ->
+                runCatching { card.visibleBounds.let { it.height() > 40 && it.centerY() < toolbarTop - 24 } }.getOrDefault(false)
+            }?.let { return it }
             // Swipe inside the gallery: side by side, the screen's middle is the viewer's edge.
             val grid = runCatching { bounds(TestTags.GRID) }.getOrNull()
             val x = grid?.centerX() ?: (device.displayWidth / 2)
