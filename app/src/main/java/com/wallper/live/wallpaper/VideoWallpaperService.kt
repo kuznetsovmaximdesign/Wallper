@@ -6,6 +6,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -52,6 +53,9 @@ class VideoWallpaperService : WallpaperService() {
 
         /** Time for one more (sharp) frame before drawing stops. */
         const val SETTLE_BEFORE_PAUSE_MS = 150L
+
+        /** The boot-time poster is shown for a moment: a downscaled cover keeps it light. */
+        const val POSTER_MAX_SIDE = 1440
     }
 
     private inner class VideoEngine : Engine() {
@@ -135,6 +139,9 @@ class VideoWallpaperService : WallpaperService() {
                     // Decoded and quantised off the main thread; the system asks for it there.
                     colors = withContext(Dispatchers.IO) { computeColors(coverFile) }
                     notifyColorsChanged()
+                    // Until the decoder has a frame (after boot, after the system reclaimed it)
+                    // the screen shows the clip's cover instead of black.
+                    renderer.setPoster(withContext(Dispatchers.IO) { decodePoster(coverFile) })
                     // The system settings may be showing this screen's picture: it changed.
                     runCatching {
                         contentResolver.notifyChange(WallpaperThumbnails.uri(this@VideoWallpaperService, role.value), null)
@@ -280,6 +287,18 @@ class VideoWallpaperService : WallpaperService() {
             } finally {
                 bitmap.recycle()
             }
+        }
+
+        private fun decodePoster(cover: File?): Bitmap? {
+            val file = cover?.takeIf { it.exists() } ?: return null
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            runCatching { BitmapFactory.decodeFile(file.path, bounds) }
+            val longest = maxOf(bounds.outWidth, bounds.outHeight)
+            if (longest <= 0) return null
+            var sample = 1
+            while (longest / (sample * 2) >= POSTER_MAX_SIDE) sample *= 2
+            val options = BitmapFactory.Options().apply { inSampleSize = sample }
+            return runCatching { BitmapFactory.decodeFile(file.path, options) }.getOrNull()
         }
 
         override fun onDestroy() {

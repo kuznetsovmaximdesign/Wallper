@@ -1,9 +1,11 @@
 package com.wallper.live.playback
 
+import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
 import android.opengl.GLES11Ext
 import android.opengl.GLES30
 import android.opengl.GLSurfaceView
+import android.opengl.GLUtils
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -53,6 +55,16 @@ class LoopRenderer(private val requestRender: () -> Unit) : GLSurfaceView.Render
 
     /** Hinge-driven glass of foldable panels. */
     private val hingeFrost = HingeFrost()
+
+    /** A still shown until the first video frame (the clip's cover): never black at boot. */
+    @Volatile private var pendingPoster: Bitmap? = null
+    @Volatile private var posterChanged = false
+    private val posterTex = IntArray(1)
+    private var posterAspect = 0f
+    private var posterProgram = 0
+    private var uPosterTex = 0
+    private var uPosterScale = 0
+    private var uPosterOffset = 0
 
     /** Liquid Glass panes under the controls laid over this video (set by the UI). */
     val glass = GlassPanes()
@@ -188,6 +200,16 @@ class LoopRenderer(private val requestRender: () -> Unit) : GLSurfaceView.Render
         requestRender()
     }
 
+    /**
+     * Shows [bitmap] (cover-cropped, at the focus point) while no video frame is on the
+     * surface, e.g. right after boot while the decoder starts. Null removes it.
+     */
+    fun setPoster(bitmap: Bitmap?) {
+        pendingPoster = bitmap
+        posterChanged = true
+        requestRender()
+    }
+
     /** Launcher page offset, -0.5 (first page) .. 0.5 (last page). */
     fun setParallax(offset: Float) {
         parallaxTarget = offset.coerceIn(-0.5f, 0.5f)
@@ -211,6 +233,12 @@ class LoopRenderer(private val requestRender: () -> Unit) : GLSurfaceView.Render
         uFrostTexel = GLES30.glGetUniformLocation(frostProgram, "uTexel")
         uFrostFold = GLES30.glGetUniformLocation(frostProgram, "uFold")
         uFrostCrease = GLES30.glGetUniformLocation(frostProgram, "uCrease")
+        posterProgram = buildProgram(POSTER_FRAGMENT)
+        uPosterTex = GLES30.glGetUniformLocation(posterProgram, "uPoster")
+        uPosterScale = GLES30.glGetUniformLocation(posterProgram, "uScale")
+        uPosterOffset = GLES30.glGetUniformLocation(posterProgram, "uOffset")
+        posterTex[0] = 0 // the old context and its textures are gone
+        posterChanged = pendingPoster != null
         glassProgram = buildProgram(GLASS_FRAGMENT)
         uGlassTex = GLES30.glGetUniformLocation(glassProgram, "uTex")
         uGlassSize = GLES30.glGetUniformLocation(glassProgram, "uSize")
@@ -278,11 +306,15 @@ class LoopRenderer(private val requestRender: () -> Unit) : GLSurfaceView.Render
         val f = front
         val b = 1 - f
         if (program == 0 || !hasFrame[f]) {
-            GLES30.glClearColor(0f, 0f, 0f, 1f)
-            GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+            uploadPoster()
+            if (!drawPoster()) {
+                GLES30.glClearColor(0f, 0f, 0f, 1f)
+                GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+            }
             reportPicture(false)
             return
         }
+        if (posterChanged) uploadPoster()
         reportPicture(true)
 
         // Cover crop in normalised video coordinates.
@@ -370,6 +402,53 @@ class LoopRenderer(private val requestRender: () -> Unit) : GLSurfaceView.Render
             GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
         }
         GLES30.glDisable(GLES30.GL_SCISSOR_TEST)
+    }
+
+    /** Uploads a new poster (GL thread); the bitmap is not needed after that. */
+    private fun uploadPoster() {
+        if (!posterChanged) return
+        posterChanged = false
+        // Kept (small, downscaled): a new GL context after a surface change needs it again.
+        val bitmap = pendingPoster
+        if (posterTex[0] != 0) {
+            GLES30.glDeleteTextures(1, posterTex, 0)
+            posterTex[0] = 0
+        }
+        if (bitmap == null || bitmap.isRecycled || bitmap.width == 0 || bitmap.height == 0) return
+        GLES30.glGenTextures(1, posterTex, 0)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, posterTex[0])
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+        try {
+            GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bitmap, 0)
+            posterAspect = bitmap.width.toFloat() / bitmap.height
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "poster upload failed", e)
+            GLES30.glDeleteTextures(1, posterTex, 0)
+            posterTex[0] = 0
+        }
+    }
+
+    /** Draws the poster where the video will be; false when there is none. */
+    private fun drawPoster(): Boolean {
+        if (posterTex[0] == 0 || posterProgram == 0 || posterAspect <= 0f) return false
+        val surfaceAspect = width.toFloat() / height
+        val scaleX = if (posterAspect > surfaceAspect) surfaceAspect / posterAspect else 1f
+        val scaleY = if (posterAspect > surfaceAspect) 1f else posterAspect / surfaceAspect
+        val fx = (focusX + parallax * PARALLAX_RANGE).coerceIn(0f, 1f)
+        val fy = focusY // bitmap rows run downwards, like the focus point
+        GLES30.glViewport(0, 0, width, height)
+        GLES30.glUseProgram(posterProgram)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, posterTex[0])
+        GLES30.glUniform1i(uPosterTex, 0)
+        GLES30.glUniform2f(uPosterScale, scaleX, scaleY)
+        GLES30.glUniform2f(uPosterOffset, (1f - scaleX) * fx, (1f - scaleY) * fy)
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
+        return true
     }
 
     private fun reportPicture(showing: Boolean) {
@@ -619,6 +698,21 @@ void main() {
     float d = hash(gl_FragCoord.yx + 7.7) + hash(gl_FragCoord.xy + 3.3) - 1.0;
     // Over the sharp picture: light frost dissolves in and out rather than popping.
     fragColor = vec4(c + d / 255.0, smoothstep(0.0, 0.18, amount));
+}
+"""
+
+        // A still in a plain 2D texture. Bitmap rows go downwards, GL's v upwards: flipped.
+        const val POSTER_FRAGMENT = """#version 300 es
+precision mediump float;
+uniform sampler2D uPoster;
+uniform vec2 uScale;
+uniform vec2 uOffset;
+in vec2 vUv;
+out vec4 fragColor;
+
+void main() {
+    vec2 uv = vec2(vUv.x, 1.0 - vUv.y) * uScale + uOffset;
+    fragColor = vec4(texture(uPoster, uv).rgb, 1.0);
 }
 """
 
