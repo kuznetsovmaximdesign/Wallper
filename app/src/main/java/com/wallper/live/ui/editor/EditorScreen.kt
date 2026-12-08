@@ -77,7 +77,10 @@ import com.wallper.live.media.ClipSource
 import com.wallper.live.playback.LoopSpec
 import com.wallper.live.ui.EditorTarget
 import com.wallper.live.ui.MainUiState
+import com.wallper.live.ui.components.GlassBackdropScope
 import com.wallper.live.ui.components.GlassSurface
+import com.wallper.live.ui.components.GlassTokens
+import com.wallper.live.ui.components.liquidGlass
 import com.wallper.live.ui.components.InlineVideo
 import com.wallper.live.ui.components.LoopVideo
 import com.wallper.live.ui.components.TestTags
@@ -105,10 +108,13 @@ data class EditorActions(
  */
 @Composable
 fun EditorScreen(target: EditorTarget, state: MainUiState, actions: EditorActions, modifier: Modifier = Modifier) {
-    when (target) {
-        is EditorTarget.FromFootage -> FootageViewer(target.footage, state, actions, modifier)
-        is EditorTarget.FromClip -> ClipViewer(target.clipId, state, actions, modifier)
-        is EditorTarget.FromDevice -> DeviceViewer(target.uri, state, actions, modifier)
+    // Liquid Glass: the dock, buttons and hints are drawn through the playing video.
+    GlassBackdropScope {
+        when (target) {
+            is EditorTarget.FromFootage -> FootageViewer(target.footage, state, actions, modifier)
+            is EditorTarget.FromClip -> ClipViewer(target.clipId, state, actions, modifier)
+            is EditorTarget.FromDevice -> DeviceViewer(target.uri, state, actions, modifier)
+        }
     }
 }
 
@@ -635,7 +641,7 @@ private fun ViewerFrame(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .height(260.dp)
-                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f)))),
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.5f)))),
         )
 
         Row(
@@ -707,11 +713,11 @@ private fun RoundGlassButton(onClick: () -> Unit, modifier: Modifier = Modifier,
         onClick = onClick,
         shapes = IconButtonDefaults.shapes(),
         colors = IconButtonDefaults.filledTonalIconButtonColors(
-            containerColor = Color.Black.copy(alpha = 0.42f),
+            containerColor = GlassTokens.fill(Color.Black, fallbackAlpha = 0.42f),
             contentColor = Color.White,
         ),
         // 48 dp: the minimum touch target of Material and Android accessibility.
-        modifier = modifier.size(TOUCH_TARGET),
+        modifier = modifier.size(TOUCH_TARGET).liquidGlass(cornerRadius = null),
         content = content,
     )
 }

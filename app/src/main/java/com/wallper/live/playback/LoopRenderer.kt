@@ -13,6 +13,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 
 /**
  * Composites up to two video decoder outputs (external OES textures):
@@ -51,6 +53,12 @@ class LoopRenderer(private val requestRender: () -> Unit) : GLSurfaceView.Render
 
     /** Hinge-driven glass of foldable panels. */
     private val hingeFrost = HingeFrost()
+
+    /** Liquid Glass panes under the controls laid over this video (set by the UI). */
+    val glass = GlassPanes()
+
+    /** Display density, for the glass rim (a couple of dp wide). */
+    @Volatile var density = 2.75f
 
     /**
      * Main-thread callback: true once a video picture is on the surface, false while it
@@ -91,6 +99,14 @@ class LoopRenderer(private val requestRender: () -> Unit) : GLSurfaceView.Render
     private var uFrostTexel = 0
     private var uFrostFold = 0
     private var uFrostCrease = 0
+    private var glassProgram = 0
+    private var uGlassTex = 0
+    private var uGlassSize = 0
+    private var uGlassRect = 0
+    private var uGlassRadius = 0
+    private var uGlassBevel = 0
+    private var uGlassAlpha = 0
+    private var uGlassDensity = 0
     private val frostFbo = IntArray(1)
     private val frostTex = IntArray(1)
     private var frostWidth = 0
@@ -195,6 +211,15 @@ class LoopRenderer(private val requestRender: () -> Unit) : GLSurfaceView.Render
         uFrostTexel = GLES30.glGetUniformLocation(frostProgram, "uTexel")
         uFrostFold = GLES30.glGetUniformLocation(frostProgram, "uFold")
         uFrostCrease = GLES30.glGetUniformLocation(frostProgram, "uCrease")
+        glassProgram = buildProgram(GLASS_FRAGMENT)
+        uGlassTex = GLES30.glGetUniformLocation(glassProgram, "uTex")
+        uGlassSize = GLES30.glGetUniformLocation(glassProgram, "uSize")
+        uGlassRect = GLES30.glGetUniformLocation(glassProgram, "uRect")
+        uGlassRadius = GLES30.glGetUniformLocation(glassProgram, "uRadius")
+        uGlassBevel = GLES30.glGetUniformLocation(glassProgram, "uBevel")
+        uGlassAlpha = GLES30.glGetUniformLocation(glassProgram, "uAlpha")
+        uGlassDensity = GLES30.glGetUniformLocation(glassProgram, "uDensity")
+        glass.reset()
         frostWidth = 0
         frostHeight = 0
 
@@ -276,7 +301,11 @@ class LoopRenderer(private val requestRender: () -> Unit) : GLSurfaceView.Render
         val fy = 1f - focusY // GL texture space grows upwards
         updateFrost(hasFrame[f])
         val fold = updateFold()
-        if ((frost > 0f || fold > FOLD_EPSILON) && frostProgram != 0 && ensureFrostTarget()) {
+        val panes = glass.update(System.nanoTime())
+        if (glass.animating) requestRender()
+        val frosted = (frost > 0f || fold > FOLD_EPSILON) && frostProgram != 0
+        val glassy = panes.isNotEmpty() && glassProgram != 0
+        if ((frosted || glassy) && ensureFrostTarget()) {
             // Pass 1: the composite at half size into a mip-mapped texture (a quarter of the
             // pixels to blur, so unfolding stays at full frame rate while the system is busy).
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, frostFbo[0])
@@ -284,32 +313,63 @@ class LoopRenderer(private val requestRender: () -> Unit) : GLSurfaceView.Render
             drawVideo(f, b, scaleX, scaleY, fx, fy)
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, frostTex[0])
             GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
-            // Pass 2: the sharp picture, with the glass blended over it. A lightly frosted
-            // glass fades in and out instead of switching on and off: no jump to sharp.
+            // Pass 2: the sharp picture, with the glass blended over it.
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
             GLES30.glViewport(0, 0, width, height)
             drawVideo(f, b, scaleX, scaleY, fx, fy)
             GLES30.glEnable(GLES30.GL_BLEND)
             GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
-            GLES30.glUseProgram(frostProgram)
             GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, frostTex[0])
-            GLES30.glUniform1i(uFrostTex, 0)
-            GLES30.glUniform1f(uFrostAmount, frost)
-            GLES30.glUniform2f(uFrostTexel, 1f / frostWidth, 1f / frostHeight)
-            GLES30.glUniform1f(uFrostFold, fold)
-            // x: 0 = uniform frost (cover), 1 = hinged halves (inner); y: crease vertical?
-            GLES30.glUniform2f(
-                uFrostCrease,
-                if (panel == PanelKind.Inner) 1f else 0f,
-                if (creaseVertical) 1f else 0f,
-            )
-            GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
+            if (frosted) drawFrost(fold)
+            if (glassy) drawGlass(panes)
             GLES30.glDisable(GLES30.GL_BLEND)
             if (frost > 0f) requestRender()
         } else {
             drawVideo(f, b, scaleX, scaleY, fx, fy)
         }
+    }
+
+    /** Frost over the whole picture: lightly frosted glass fades in and out, no jump to sharp. */
+    private fun drawFrost(fold: Float) {
+        GLES30.glUseProgram(frostProgram)
+        GLES30.glUniform1i(uFrostTex, 0)
+        GLES30.glUniform1f(uFrostAmount, frost)
+        GLES30.glUniform2f(uFrostTexel, 1f / frostWidth, 1f / frostHeight)
+        GLES30.glUniform1f(uFrostFold, fold)
+        // x: 0 = uniform frost (cover), 1 = hinged halves (inner); y: crease vertical?
+        GLES30.glUniform2f(
+            uFrostCrease,
+            if (panel == PanelKind.Inner) 1f else 0f,
+            if (creaseVertical) 1f else 0f,
+        )
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
+    }
+
+    /**
+     * Liquid Glass under the controls: each pane is the live video seen through a thick
+     * rounded lens (blurred, bent inwards near its rim, slightly dispersed, lit along the
+     * top edge). Scissored to the pane, so it costs only the pixels it covers.
+     */
+    private fun drawGlass(panes: Collection<GlassPanes.Drawn>) {
+        GLES30.glUseProgram(glassProgram)
+        GLES30.glUniform1i(uGlassTex, 0)
+        GLES30.glUniform2f(uGlassSize, width.toFloat(), height.toFloat())
+        GLES30.glUniform1f(uGlassDensity, density)
+        GLES30.glEnable(GLES30.GL_SCISSOR_TEST)
+        for (drawn in panes) {
+            val p = drawn.pane
+            if (drawn.alpha <= 0f || p.right <= 0f || p.top <= 0f || p.left >= width || p.bottom >= height) continue
+            val left = floor(p.left).toInt() - 1
+            val bottom = floor(p.bottom).toInt() - 1
+            GLES30.glScissor(left, bottom, ceil(p.right).toInt() + 1 - left, ceil(p.top).toInt() + 1 - bottom)
+            GLES30.glUniform4f(uGlassRect, p.left, p.bottom, p.right, p.top)
+            GLES30.glUniform1f(uGlassRadius, p.radius)
+            GLES30.glUniform1f(uGlassBevel, minOf(p.radius, GLASS_BEVEL_DP * density).coerceAtLeast(1f))
+            GLES30.glUniform1f(uGlassAlpha, drawn.alpha)
+            GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
+        }
+        GLES30.glDisable(GLES30.GL_SCISSOR_TEST)
     }
 
     private fun reportPicture(showing: Boolean) {
@@ -451,6 +511,7 @@ class LoopRenderer(private val requestRender: () -> Unit) : GLSurfaceView.Render
         const val REVEAL_NANOS = 950_000_000f
         const val REVEAL_HOLD_NANOS = 120_000_000L
         const val FOLD_EPSILON = 0.002f
+        const val GLASS_BEVEL_DP = 16f
 
         // Full-screen triangle generated from gl_VertexID: no vertex buffers needed.
         const val VERTEX = """#version 300 es
@@ -558,6 +619,83 @@ void main() {
     float d = hash(gl_FragCoord.yx + 7.7) + hash(gl_FragCoord.xy + 3.3) - 1.0;
     // Over the sharp picture: light frost dissolves in and out rather than popping.
     fragColor = vec4(c + d / 255.0, smoothstep(0.0, 0.18, amount));
+}
+"""
+
+        // Liquid Glass: the blurred composite seen through a rounded lens. Bend, dispersion
+        // and the lit lip grow towards the rim; the middle stays flat and calm.
+        const val GLASS_FRAGMENT = """#version 300 es
+precision highp float;
+uniform sampler2D uTex;
+uniform vec2 uSize;
+uniform vec4 uRect;
+uniform float uRadius;
+uniform float uBevel;
+uniform float uAlpha;
+uniform float uDensity;
+out vec4 fragColor;
+
+float hash(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+float roundRect(vec2 p, vec2 halfSize, float r) {
+    vec2 q = abs(p) - halfSize + r;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+const vec2 TAPS[8] = vec2[8](
+    vec2(-0.613, 0.354), vec2(0.233, 0.871), vec2(0.876, 0.213), vec2(0.510, -0.674),
+    vec2(-0.240, -0.905), vec2(-0.912, -0.302), vec2(0.105, 0.300), vec2(-0.290, -0.180)
+);
+
+void main() {
+    vec2 p = gl_FragCoord.xy;
+    vec2 center = (uRect.xy + uRect.zw) * 0.5;
+    vec2 halfSize = (uRect.zw - uRect.xy) * 0.5;
+    float r = min(uRadius, min(halfSize.x, halfSize.y));
+    vec2 rel = p - center;
+    float d = roundRect(rel, halfSize, r);
+    float mask = clamp(0.5 - d, 0.0, 1.0);
+    if (mask <= 0.0) discard;
+
+    vec2 n = vec2(
+        roundRect(rel + vec2(1.0, 0.0), halfSize, r) - roundRect(rel - vec2(1.0, 0.0), halfSize, r),
+        roundRect(rel + vec2(0.0, 1.0), halfSize, r) - roundRect(rel - vec2(0.0, 1.0), halfSize, r));
+    n = n / max(length(n), 1e-4);
+    float rim = 1.0 - clamp(-d / uBevel, 0.0, 1.0);   // 0 in the flat middle, 1 at the edge
+    float bend = rim * rim * rim;
+
+    // Refraction: the thick rim pulls the picture inwards like the edge of a lens.
+    vec2 uv = (p - n * bend * uBevel * 0.9) / uSize;
+    float lod = 2.4;
+    vec2 texel = exp2(lod) * 2.0 / uSize;
+    float angle = hash(p) * 6.2831853;
+    mat2 spin = mat2(cos(angle), -sin(angle), sin(angle), cos(angle));
+    vec3 c = textureLod(uTex, uv, lod).rgb;
+    for (int i = 0; i < 8; i++) c += textureLod(uTex, uv + spin * TAPS[i] * texel * 2.5, lod).rgb;
+    c /= 9.0;
+    // Dispersion: red and blue bend a little differently near the rim.
+    vec2 disp = n * bend * uBevel * 0.14 / uSize;
+    c.r = mix(c.r, textureLod(uTex, uv - disp, lod).r, bend);
+    c.b = mix(c.b, textureLod(uTex, uv + disp, lod).b, bend);
+
+    // Vibrancy, then a smoky tint so white labels stay legible over bright skies.
+    float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    c = clamp(mix(vec3(luma), c, 1.3), 0.0, 1.0);
+    c = c * 0.70 + 0.035;
+
+    // Specular lip: light from the top-left, a softer bounce on the opposite edge.
+    float facing = dot(n, normalize(vec2(-0.5, 0.86)));
+    float lip = smoothstep(uDensity * 2.0, 0.0, -d);
+    c += lip * (max(facing, 0.0) * 0.5 + max(-facing, 0.0) * 0.18 + 0.05);
+    c += bend * 0.06;
+
+    c += (hash(p + 5.3) - 0.5) * 0.02;
+    float dither = hash(p.yx + 11.1) + hash(p + 2.7) - 1.0;
+    fragColor = vec4(c + dither / 255.0, mask * uAlpha);
 }
 """
     }

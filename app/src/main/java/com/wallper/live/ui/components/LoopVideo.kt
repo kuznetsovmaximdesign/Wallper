@@ -40,6 +40,7 @@ class LoopVideoView(context: Context) : GLSurfaceView(context) {
     init {
         setEGLContextClientVersion(3)
         preserveEGLContextOnPause = true
+        renderer.density = resources.displayMetrics.density
         setRenderer(renderer)
         renderMode = RENDERMODE_WHEN_DIRTY
     }
@@ -129,8 +130,12 @@ fun LoopVideo(
     }
 
     val pictureCallback by rememberUpdatedState(onPicture)
+    val backdrop by rememberUpdatedState(LocalGlassBackdrop.current)
     DisposableEffect(view) {
-        view.renderer.onPictureChanged = { pictureCallback?.invoke(it) }
+        view.renderer.onPictureChanged = {
+            pictureCallback?.invoke(it)
+            backdrop?.showing(view, it)
+        }
         onDispose {
             session?.let {
                 it.detach(view.renderer.target)
@@ -143,7 +148,7 @@ fun LoopVideo(
     }
 
     Box(modifier.focusDrag(focus, onFocusChange)) {
-        AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
+        AndroidView(factory = { view }, modifier = Modifier.fillMaxSize().glassHost(view))
     }
 }
 

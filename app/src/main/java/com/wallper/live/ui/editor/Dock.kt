@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
@@ -69,8 +71,10 @@ import com.wallper.live.core.WallpaperTarget
 import com.wallper.live.core.formatDuration
 import com.wallper.live.core.formatTimestamp
 import com.wallper.live.ui.components.GlassSurface
+import com.wallper.live.ui.components.GlassTokens
 import com.wallper.live.ui.components.Haptics
 import com.wallper.live.ui.components.TestTags
+import com.wallper.live.ui.components.liquidGlass
 
 /** A window of at most [Playback.MAX_LOOP_MS] inside a longer video. */
 class FragmentModel(
@@ -118,7 +122,11 @@ fun Dock(
             enter = fadeIn() + scaleIn(spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMedium), 0.92f),
             exit = fadeOut() + scaleOut(targetScale = 0.96f),
         ) {
-            GlassSurface(RoundedCornerShape(28.dp), Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+            GlassSurface(
+                RoundedCornerShape(28.dp),
+                Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag(TestTags.DOCK_PANEL),
+                cornerRadius = 28.dp,
+            ) {
                 AnimatedContent(panel, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "dockPanel") {
                     when (it) {
                         DockPanel.Speed -> SpeedPanel(speed, onSpeed, onSpeedDone)
@@ -131,10 +139,13 @@ fun Dock(
         HorizontalFloatingToolbar(
             expanded = true,
             colors = FloatingToolbarDefaults.standardFloatingToolbarColors(
-                toolbarContainerColor = DockContainer,
+                toolbarContainerColor = GlassTokens.fill(DockContainer, DOCK_FALLBACK_ALPHA),
                 toolbarContentColor = Color.White,
             ),
             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+            modifier = Modifier
+                .liquidGlass(cornerRadius = null)
+                .border(1.dp, GlassTokens.rim, CircleShape),
         ) {
             DockToggle(formatSpeed(speed), panel == DockPanel.Speed, TestTags.DOCK_SPEED) {
                 panel = if (panel == DockPanel.Speed) null else DockPanel.Speed
@@ -357,4 +368,5 @@ internal fun formatSpeed(speed: Float): String {
     return "$text×"
 }
 
-private val DockContainer = Color(0xFF15151C).copy(alpha = 0.9f)
+private val DockContainer = Color(0xFF15151C)
+private const val DOCK_FALLBACK_ALPHA = 0.9f

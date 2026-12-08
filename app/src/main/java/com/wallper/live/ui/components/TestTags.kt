@@ -13,6 +13,7 @@ object TestTags {
     const val DOCK_FRAGMENT = "dock-fragment"
     const val DOCK_FRAME = "dock-frame"
     const val SPEED_SLIDER = "speed-slider"
+    const val DOCK_PANEL = "dock-panel"
     const val FRAGMENT_SLIDER = "fragment-slider"
     const val INSTALL = "install"
     const val INSTALL_MORE = "install-more"

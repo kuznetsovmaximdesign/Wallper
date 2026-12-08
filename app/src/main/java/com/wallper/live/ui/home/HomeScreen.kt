@@ -12,18 +12,18 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -40,20 +40,17 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.IconButton
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.CircularWavyProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -72,12 +69,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -94,9 +94,14 @@ import com.wallper.live.media.ClipSource
 import com.wallper.live.playback.LoopSpec
 import com.wallper.live.ui.HomeTab
 import com.wallper.live.ui.MainUiState
+import com.wallper.live.ui.components.GlassTokens
 import com.wallper.live.ui.components.InlineVideo
+import com.wallper.live.ui.components.LayerBackdrop
 import com.wallper.live.ui.components.TestTags
+import com.wallper.live.ui.components.backdropGlass
+import com.wallper.live.ui.components.backdropSource
 import com.wallper.live.ui.components.pressScale
+import com.wallper.live.ui.components.rememberLayerBackdrop
 import com.wallper.live.ui.components.shimmer
 import com.wallper.live.work.ExportJob
 import java.io.File
@@ -148,11 +153,12 @@ fun HomeScreen(
     // Start from the top whenever the content set changes.
     LaunchedEffect(state.tab, state.category) { gridState.scrollToItem(0) }
 
+    val backdrop = rememberLayerBackdrop()
     Box(modifier.fillMaxSize()) {
         LazyVerticalGrid(
             state = gridState,
             columns = GridCells.Adaptive(minSize = 160.dp),
-            modifier = Modifier.fillMaxSize().testTag(TestTags.GRID),
+            modifier = Modifier.fillMaxSize().backdropSource(backdrop).testTag(TestTags.GRID),
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
@@ -169,18 +175,24 @@ fun HomeScreen(
             }
         }
 
-        // Let the grid fade out under the floating toolbar.
+        // A light fade behind the navigation bar; the toolbar itself is glass, so the
+        // cards stay visible (blurred) as they scroll under it.
         Box(
             Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .height(insets.calculateBottomPadding() + 120.dp)
-                .background(Brush.verticalGradient(listOf(Color.Transparent, MaterialTheme.colorScheme.background))),
+                .height(insets.calculateBottomPadding() + 56.dp)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.Transparent, MaterialTheme.colorScheme.background.copy(alpha = 0.75f)),
+                    ),
+                ),
         )
         BottomToolbar(
             tab = state.tab,
             onTab = onTab,
             onImport = onImport,
+            backdrop = backdrop,
             modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp),
         )
     }
@@ -536,31 +548,55 @@ private fun MediaCard(
     }
 }
 
-/** Material 3 Expressive floating toolbar: the two tabs plus a FAB for importing a video. */
+/**
+ * Material 3 Expressive floating toolbar (the two tabs) next to a FAB for importing a
+ * video. The toolbar is Liquid Glass: the gallery shows through it, blurred and vibrant.
+ */
 @Composable
-private fun BottomToolbar(tab: HomeTab, onTab: (HomeTab) -> Unit, onImport: () -> Unit, modifier: Modifier) {
-    HorizontalFloatingToolbar(
-        expanded = true,
-        floatingActionButton = {
-            FloatingToolbarDefaults.VibrantFloatingActionButton(
-                onClick = onImport,
-                modifier = Modifier.testTag(TestTags.IMPORT),
-            ) {
-                Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.action_import))
-            }
-        },
-        colors = FloatingToolbarDefaults.standardFloatingToolbarColors(
-            toolbarContainerColor = Color(0xFF17171E),
-            toolbarContentColor = Color.White,
-            fabContainerColor = MaterialTheme.colorScheme.primary,
-            fabContentColor = MaterialTheme.colorScheme.onPrimary,
-        ),
-        modifier = modifier,
+private fun BottomToolbar(
+    tab: HomeTab,
+    onTab: (HomeTab) -> Unit,
+    onImport: () -> Unit,
+    backdrop: LayerBackdrop,
+    modifier: Modifier,
+) {
+    val background = MaterialTheme.colorScheme.background
+    Row(
+        modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(ToolbarFabGap),
     ) {
-        ToolbarTab(stringResource(R.string.tab_gallery), tab == HomeTab.Apple, TestTags.TAB_GALLERY) { onTab(HomeTab.Apple) }
-        ToolbarTab(stringResource(R.string.tab_mine), tab == HomeTab.Mine, TestTags.TAB_MINE) { onTab(HomeTab.Mine) }
+        HorizontalFloatingToolbar(
+            expanded = true,
+            colors = FloatingToolbarDefaults.standardFloatingToolbarColors(
+                toolbarContainerColor = Color.Transparent,
+                toolbarContentColor = Color.White,
+            ),
+            modifier = Modifier
+                .backdropGlass(
+                    backdrop = backdrop,
+                    base = background,
+                    tint = ToolbarGlass.copy(alpha = 0.42f),
+                    fallback = ToolbarGlass,
+                )
+                .border(1.dp, GlassTokens.rim, CircleShape),
+        ) {
+            ToolbarTab(stringResource(R.string.tab_gallery), tab == HomeTab.Apple, TestTags.TAB_GALLERY) { onTab(HomeTab.Apple) }
+            ToolbarTab(stringResource(R.string.tab_mine), tab == HomeTab.Mine, TestTags.TAB_MINE) { onTab(HomeTab.Mine) }
+        }
+        FloatingToolbarDefaults.VibrantFloatingActionButton(
+            onClick = onImport,
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+            modifier = Modifier.testTag(TestTags.IMPORT),
+        ) {
+            Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.action_import))
+        }
     }
 }
+
+private val ToolbarGlass = Color(0xFF17171E)
+private val ToolbarFabGap = 8.dp
 
 @Composable
 private fun ToolbarTab(label: String, selected: Boolean, tag: String, onClick: () -> Unit) {
